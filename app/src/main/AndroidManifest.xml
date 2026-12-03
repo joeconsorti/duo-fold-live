@@ -13,6 +13,8 @@
   <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/export_paths"/></provider>
   <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
   <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+  <!-- Read-only "animation enabled" flag for cooperating launchers (Folio). Exposes nothing else. -->
+  <provider android:name=".DuoStateProvider" android:authorities="${applicationId}.state" android:exported="true"/>
   <receiver android:name=".SupportReminderReceiver" android:exported="false"/>
   <receiver android:name=".RestoreReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver>
   <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density">
@@ -29,6 +31,7 @@
   </service>
   <activity android:name=".WallpaperStudioActivity" android:exported="false" android:resizeableActivity="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density"/>
   <activity android:name=".WallpaperTestActivity" android:exported="false"/>
+  <activity android:name=".GlassLabActivity" android:exported="false" android:label="Glass Lab" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/>
   <activity android:name=".PrivacyActivity" android:exported="false"/>
   <activity android:name=".SetupActivity" android:exported="false" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density"/>
   <activity android:name=".FoldBridgeActivity" android:exported="false" android:theme="@style/Theme.Duo.FoldBridge" android:taskAffinity="${applicationId}.foldbridge" android:excludeFromRecents="true" android:noHistory="true" android:resizeableActivity="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density"/>

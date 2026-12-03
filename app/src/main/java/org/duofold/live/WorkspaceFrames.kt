@@ -12,6 +12,7 @@ internal object WorkspaceFrames {
  private val worker=Executors.newSingleThreadExecutor()
  private val main=Handler(Looper.getMainLooper())
  private val pacing=HomeCapturePacing()
+ private val wallpaperCache=WallpaperScaleCache() // worker-only
  private var busy=false
  var status="Workspace window capture: idle";private set
  private fun guard(tasks:IntArray,physical:String):Bundle{
@@ -60,7 +61,11 @@ internal object WorkspaceFrames {
       val b=pane.window.bounds
       check(WorkspaceBufferGeometry.exact(buffer.width,buffer.height,b.left,b.top,b.right,b.bottom,source.width,source.height)){"Workspace buffer/window geometry mismatch: task=${pane.task} buffer=${buffer.width}x${buffer.height} bounds=$b"}
       val hardware=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)?:error("Workspace buffer unreadable")
-      try{raw.add(hardware.copy(Bitmap.Config.ARGB_8888,false)?:error("Workspace pixels unreadable"))}finally{hardware.recycle()}
+      // Read back only at the composed size (max 1440 px), scaled on the GPU first, so the
+      // animation's RenderThread is not blocked by a full-size readback (see HardwareReadback).
+      val readScale=minOf(1f,1440f/maxOf(source.width,source.height))
+      val (rw,rh)=HardwareReadback.size(buffer.width,buffer.height,readScale)
+      try{raw.add(HardwareReadback.scaled(hardware,rw,rh))}finally{hardware.recycle()}
      }
     }}finally{failures.forEach{(window,code)->if(code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT)pacing.rateLimited(window,SystemClock.uptimeMillis())}}
     val after=guard(selected,physical)
@@ -70,12 +75,15 @@ internal object WorkspaceFrames {
     composed=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
     val canvas=Canvas(composed!!);val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     canvas.drawColor(Color.BLACK)
-    canvas.drawBitmap(source.wallpaper,source.crop,Rect(0,0,w,h),paint)
+    // The wallpaper crop scaled to w x h is reused between folds (see WallpaperScaleCache).
+    canvas.drawBitmap(wallpaperCache.get(source.wallpaper,source.crop,w,h),0f,0f,null)
     for((index,pane) in panes.withIndex()){
      val b=pane.window.bounds
      canvas.drawBitmap(raw[index],null,RectF(b.left*scale,b.top*scale,b.right*scale,b.bottom*scale),paint)
     }
     if(blur){var level=composed!!;repeat(7){level=Bitmap.createScaledBitmap(level,maxOf(1,level.width/2),maxOf(1,level.height/2),true);levels.add(level)}}
+    // Start the GPU upload now, so it does not land inside the first animation frame that draws them.
+    composed!!.prepareToDraw();levels.forEach{it.prepareToDraw()}
     // Feed the existing bounded incoming-content check a real measurement;
     // an unknown (-1) value would unnecessarily retry a good workspace for 1.2 s.
     val sample=Bitmap.createScaledBitmap(composed!!,32,32,true)

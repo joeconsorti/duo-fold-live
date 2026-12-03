@@ -68,7 +68,7 @@ final class LiveB8Task {
   if(r==null||wc(r,"getActivityType")!=(home?2:1)||wc(r,"getWindowingMode")!=1)throw new IllegalStateException("Root missing or not standard fullscreen");
   ComponentName top=(ComponentName)field(r,"topActivity");
   if(top==null||!pkg.equals(top.getPackageName()))throw new IllegalStateException("Top activity no longer selected app");
-  if(!TaskGuard.exclusive(num(r,"taskId"),task,(int[])field(r,"childTaskIds")))throw new IllegalStateException("Root contains unrelated tasks");
+  if(!home&&!TaskGuard.exclusive(num(r,"taskId"),task,(int[])field(r,"childTaskIds")))throw new IllegalStateException("Root contains unrelated tasks");
  }
  private StringBuilder selectionDiagnostics;
  private void selectionDiagnostic(String label,Object value){
@@ -130,8 +130,8 @@ final class LiveB8Task {
   if(home){
    homeUser=num(focused,"userId");root=num(focused,"taskId");
    int[] children=(int[])field(focused,"childTaskIds");
-   task=children==null||children.length==0?root:children.length==1?children[0]:-1;
-   if(task<0)throw new IllegalStateException("Home root is not exclusive");
+   // A launcher such as Folio can keep several tasks inside its Home root. Home is only observed, never moved, so the root stands in for the task.
+   task=children==null||children.length==0?root:children.length==1?children[0]:root;
    verifyDestination(focused,0);identity0=displayIdentity(0);
    log("HOME_SELECT task="+task+" root="+root+" user="+homeUser+"; actual focused Home, no recent-task fallback");return;
   }
@@ -250,8 +250,7 @@ final class LiveB8Task {
   ComponentName top=(ComponentName)field(focused,"topActivity");
   if(top==null||!pkg.equals(top.getPackageName()))throw new IllegalStateException("Home launcher changed");
   int rootId=num(focused,"taskId");int[] children=(int[])field(focused,"childTaskIds");
-  int selected=children==null||children.length==0?rootId:children.length==1?children[0]:-1;
-  if(selected<0)throw new IllegalStateException("Home root is not exclusive");
+  int selected=children==null||children.length==0?rootId:children.length==1?children[0]:rootId;
   root=rootId;task=selected;verifyDestination(focused,0);return geometry(focused);
  }
  String verifyWorkspacePrimary(String expected)throws Exception{

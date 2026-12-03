@@ -1,8 +1,8 @@
 ![DuoFold Live](docs/assets/duofold-live-logo.svg)
 
-# Duo Fold Live · 3.6.0
+# Duo Fold Live · 3.7.0
 
-**Current official release: 3.6.0 (reconstructed source).** Occasional unlock wallpaper flashing remains a known issue. For Keep Awake, disable Samsung’s “Lock when folded”; see troubleshooting. [Rollback baseline and release history](KNOWN_WORKING_BUILD.md).
+**Current release: 3.7.0 (community release based on the official 3.6.0 reconstructed source).** Smoother Duo Mode, Glass Lab in “Make it yours”, Liquid Glass controls, launcher cooperation (Folio), and the 3.6.1 lock-screen and Home fixes. The official upstream release remains 3.6.0. Occasional unlock wallpaper flashing remains a known issue. For Keep Awake, disable Samsung’s “Lock when folded”; see troubleshooting. [Rollback baseline and release history](KNOWN_WORKING_BUILD.md).
 
 ## 📺 Step-by-step installation tutorial
 **New here? [Watch the full setup walkthrough on YouTube](https://www.youtube.com/watch?v=8Ucm7ceBDN4).**
@@ -16,6 +16,45 @@ An iPhone Duo-inspired folding animation for the **Samsung Galaxy Z Fold 8**, wi
 # PHONE STUCK IN PORTRAIT OR LANDSCAPE?
 
 Open **Duo Fold Live**, turn **Enable animation** off, then use **Auto-rotate recovery → Repair auto-rotate** on the main settings screen. Shizuku must be running and authorized (or root access authorized). The repair releases rotation overrides and enables auto-rotate on both screens. If it says a hold is still releasing, keep animation off and retry. Test rotation on both screens before turning animation back on. If either remains stuck, keep animation off and share the repair result and **Copy status report** in [issue #30](https://github.com/joeconsorti/duo-fold-live/issues/30).
+
+## What's new in 3.7.0
+
+Community release maintained by Sime90, tested on one Galaxy Z Fold 8 (SM-F971B, Android 17) only. Includes everything in 3.6.1 below. Measurements are in [docs/perfetto-duo-mode-jank-2026-12-02.md](docs/perfetto-duo-mode-jank-2026-12-02.md); they are software traces from one phone, not optical panel measurements.
+
+**Smoother Duo Mode**
+- **Submit-paced frames.** Duo Mode waited for SurfaceFlinger to latch each frame before recording the next one, which held it at about 55 FPS. The next frame now starts once the previous one is submitted (still at most 2 in flight, buffers reused only after their release fence). App counters: inner screen 102–114 FPS (was ~55); the cover runs at 55–70 because it is at 60 Hz during the fold.
+- **No buffer starvation on the slower panel.** When all buffers of a panel are still held by the compositor, the panel waits for the next vsync instead of drawing a frame that would be dropped and logged (`BUFFER_STARVED`).
+- **No 115 ms stall from the Home capture.** The Home/workspace capture was read back from the GPU at full resolution on the RenderThread that also draws the animation. It is now scaled on the GPU first and only the size actually used (max 1440 px) is read back (`HardwareReadback`): worst readback 114.7 ms → 10.5 ms.
+- **Wallpaper scaled once.** The wallpaper crop behind the Home capture is cached per panel size (`WallpaperScaleCache`) instead of being scaled on every fold: capture build 64–92 ms → 27–32 ms. `HOME_CAPTURE_TIMING` now reports each step.
+- **Lighter glass shader, same look.** Per-pixel work that was disabled since v6 (drops, travelling band, wavy patches) is no longer computed, and the rim reflection is sampled only inside the thin rim band.
+- Known limit: on very fast folds the first Duo frame still arrives 150–210 ms after the hinge starts, because Duo Mode waits for both panels to be powered (Android's display switch takes 130–180 ms).
+
+**Glass Lab and Liquid Glass**
+- **Glass Lab** is in **Make it yours**: a live preview of the real glass shader with **Apply to app**.
+- **Liquid Glass (width)** sets the width of the glass border, **Intensity (strength)** how strongly it bends the picture (50% = the 3.6 look), and **Corner radius** rounds both the glass corners and the corners of the moving window.
+- On the main screen, Liquid Glass is now an **on/off switch**; shape and strength live in Glass Lab.
+- **No diagonal crease at the corners:** where the side edge and the top/bottom edge meet, the two bevels are blended smoothly instead of taking the larger one.
+
+**Launchers with several activities (e.g. Folio)**
+- The Home task of a launcher with more than one activity is no longer rejected ("Home root is not exclusive"); Home is only observed, never moved.
+- **Cooperation with Folio:** Duo Fold Live publishes a read-only flag, `content://org.duofold.live.state/state` (`enabled`, `api`), and notifies observers when it changes. It exposes nothing else. Folio reads it and, while the animation is on, pauses its own fold animation and its stay-awake helper activity, which otherwise made Duo Mode abort ("Focused primary Home pending") or reject the Home capture (`COMPETING_TASK`). See Folio PR [McCal-Codes/folio#726](https://github.com/McCal-Codes/folio/pull/726). Tested: 6/6 animations with both Folio options on, 0 aborts.
+
+## What's new in 3.6.1
+
+Community fix release maintained by Sime90, tested on one Galaxy Z Fold 8 only. Built on 3.6.0; the settings, defaults and animation tuning of 3.6.0 are unchanged.
+
+- **Duo Mode no longer dies on the launcher after the screen is locked.** After a lock/unlock the system could keep reporting a Google overlay window (`GoogleDiscoverWindow`, the Discover/Google feed page of One UI Home) as on screen but fully transparent (`mShownAlpha=0.0`). The Home capture guard treated it as a fading launcher and rejected every Home capture (`HOME_WINDOW_FADED`), so Duo Mode kept working in apps but not on the launcher until a reboot. Only force-stopping One UI Home cleared it.
+  - A fully transparent window that is not an activity window is now ignored at once, because it adds nothing to a screenshot.
+  - Any other faded Home window is still rejected as a possible transition. It is treated as stale only after the same window has stayed faded for 1 second, counted across fold sessions, and a healthy observation resets the counter.
+  - Apps keep their strict checks. Partial alpha, transparent activity windows and active transitions are never ignored.
+  - Home capture and identity checks (`HomeWindowEvidence`, `AppCaptureIdentity`, `GlassCapture`) share the same rule, and the capture provenance records `staleFadeIgnored` when it was used.
+- **Smoother Home transitions.** Earlier attempts at the fix delayed every Home transition by about a second; the 3.6.1 rule does not wait for a transparent overlay, so the choppy, slow transitions after the first fix are gone.
+- **Sharp inner-screen image instead of the blurred placeholder.** While the real destination screen was not captured yet (about 1.2 s after the hinge starts to move, mostly the brightness preparation and the display remap), the animation showed a tiny blurred copy of the other display. The app now remembers the last sharp Home image of each physical panel, taken when leaving it or arriving on it, and shows it with the same opening animation until the live capture takes over.
+  - It is used only for Home, for the same panel, size and rotation, and for up to 10 minutes. Otherwise, and on the first opening after a reboot, the original frosted preview is used as before.
+  - Apps are unchanged.
+- **Tests:** `HomeStaleFadeTest` (15 cases) and `B8SharpPolicyTest` (6 cases) cover the new rules.
+
+**Known limits.** Only tested on the Z Fold 8. The first fold right after the stuck state was created can still glitch once before recovering. Disabling the Google Discover page on One UI Home avoids the trigger entirely.
 
 ## What's new in 3.6.0
 
@@ -220,6 +259,10 @@ Duo Fold Live is the name of this app. The following are separate upstream proje
 - **[Folio launcher — McCal-Codes/folio](https://github.com/McCal-Codes/folio)**: the [v0.6.0 release](https://github.com/McCal-Codes/folio/releases/tag/v0.6.0) supplied a starting point for the fold engine and diagnostics. Its upstream lineage includes Duo Launcher. The preserved MIT notice credits Duo Launcher contributors.
 - **[iPhone Duo animation concept — chuspeeism/iphone-duo](https://github.com/chuspeeism/iphone-duo)**: the interactive Three.js reference for projected screen content, progressive blur, and darkening. The iPhone Duo Inspired option adapts this work to Android rendering; it does not embed the Three.js demo unchanged. The upstream MIT notice credits jadon7.
 - **[Shizuku](https://github.com/RikkaApps/Shizuku)** and its API contributors: the ADB-assisted access used by the live angle reader and helpers.
+
+Contributions to this app:
+
+- **[Sime90](https://github.com/Sime90)**: 3.6.1 lock-screen and Home fixes; 3.7.0 Glass Lab, Liquid Glass controls, Duo Mode smoothness work and Folio cooperation.
 
 Thank you to the original authors and contributors. These credits do not imply their endorsement of this app. MIT for project code, subject to preserved third-party licenses; see [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the notices bundled under `app/src/main/assets/licenses/`.
 

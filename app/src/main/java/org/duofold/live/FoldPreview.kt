@@ -6,7 +6,7 @@ import android.os.SystemClock
 internal enum class FoldFrameStyle { STANDARD, FULL_WIDTH_HOME, APP_FROST }
 
 /** Cosmetic texture shared by Home and regular apps. Never enters heldPanels or capture readiness. */
-internal class FoldPreview(private val source:GlassFrame,val width:Int,val height:Int,val rotation:Int,private val app:Boolean):AutoCloseable {
+internal class FoldPreview(private val source:GlassFrame,val width:Int,val height:Int,val rotation:Int,private val app:Boolean,private val sharp:GlassFrame?=null):AutoCloseable {
  private val policy=FoldPreviewPolicy()
  private var texture:GlassFrame?=null
  private var appLayer:AppFrostLayer?=null
@@ -35,7 +35,7 @@ internal class FoldPreview(private val source:GlassFrame,val width:Int,val heigh
   alpha=policy.opacity(nativeReady,endpoint,SystemClock.elapsedRealtime())
   if(nativeReady)render(canvas,frame,if(app)FoldFrameStyle.STANDARD else FoldFrameStyle.FULL_WIDTH_HOME)
   if(alpha<=0f){stage="native";return}
-  stage=if(nativeReady)"dissolving" else "waiting for destination"
+  stage=(if(nativeReady)"dissolving" else "waiting for destination")+(if(sharp!=null&&!app)" (sharp Home memory)" else "")
   // Both textures pass through the SAME current-angle stretch/glass painter.
   // Alpha isolates the entire composition, including its opaque backdrop.
   val saved=if(alpha<1f)canvas.saveLayerAlpha(0f,0f,width.toFloat(),height.toFloat(),(alpha*255).toInt()) else -1
@@ -44,7 +44,7 @@ internal class FoldPreview(private val source:GlassFrame,val width:Int,val heigh
    if(app){
     val layer=appLayer?:AppFrostLayer(width,height).also{appLayer=it}
     layer.draw(canvas){target->render(target,image,FoldFrameStyle.APP_FROST)}
-   }else render(canvas,image,FoldFrameStyle.FULL_WIDTH_HOME)
+   }else render(canvas,sharp?:image,FoldFrameStyle.FULL_WIDTH_HOME) // a remembered sharp Home image replaces the frost
   }finally{if(saved>=0)canvas.restoreToCount(saved)}
  }
  fun animating()=policy.animating()

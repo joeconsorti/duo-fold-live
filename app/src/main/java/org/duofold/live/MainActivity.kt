@@ -106,6 +106,7 @@ class MainActivity:ComponentActivity(){
     var antialiasStrength by remember{mutableFloatStateOf(RenderQuality.antialias(prefs.getFloat("antialias_strength",.35f)))}
     var contentFps by remember{mutableIntStateOf(RenderQuality.fps(prefs.getInt("content_fps",120)))}
     var blurStrength by remember{mutableFloatStateOf(RenderQuality.blur(prefs.getFloat("blur_strength",RenderQuality.DEFAULT_BLUR)))}
+    var liquidGlass by remember{mutableFloatStateOf(RenderQuality.liquid(prefs.getFloat("liquid_glass",RenderQuality.DEFAULT_LIQUID)))}
     var frostedReflection by remember{mutableStateOf(prefs.getBoolean("frosted_reflection",true))}
     var seamOffset by remember{mutableFloatStateOf(RenderQuality.seam(prefs.getFloat("seam_offset",.07f)))}
     var intensity by remember{mutableFloatStateOf(prefs.getFloat("intensity",RenderQuality.DEFAULT_GLASS))}
@@ -171,6 +172,7 @@ class MainActivity:ComponentActivity(){
       }
       SettingsCard("Make it yours",""){
        WallpaperInvitation{startActivity(Intent(this@MainActivity,WallpaperStudioActivity::class.java))}
+       GlassLabInvitation{startActivity(Intent(this@MainActivity,GlassLabActivity::class.java))}
       }
       SettingsCard("Folding Animation Style","Windowed Glass with live content or screenshots. Change styles while fully folded or fully open."){
        listOf(true to FoldingModeSettings.DUO_LABEL,false to FoldingModeSettings.LIVE_LABEL).forEach{(shot,label)->
@@ -231,9 +233,10 @@ class MainActivity:ComponentActivity(){
        Slider(value=blurStrength,onValueChange={blurStrength=it},valueRange=0f..3f,onValueChangeFinished={prefs.edit().putFloat("blur_strength",blurStrength).apply();restart()})
 
        TextButton(onClick={blurStrength=RenderQuality.DEFAULT_BLUR;prefs.edit().putFloat("blur_strength",RenderQuality.DEFAULT_BLUR).apply();restart()}){Text("Reset blur amount")}
-       InfoLabel("Glass strength · ${(intensity*100).roundToInt()}%","Controls the glass shading intensity, independently of blur. Default: 50% in both modes.")
-       Slider(value=intensity,onValueChange={intensity=it},valueRange=.3f..1.5f,onValueChangeFinished={prefs.edit().putFloat("intensity",intensity).apply();restart()})
-       TextButton(onClick={intensity=RenderQuality.DEFAULT_GLASS;prefs.edit().putFloat("intensity",RenderQuality.DEFAULT_GLASS).apply();restart()}){Text("Reset glass strength")}
+       // Liquid Glass on/off. Width, strength and corners are tuned in Glass Lab.
+       Toggle(androidx.compose.ui.res.stringResource(R.string.liquid_glass_toggle),liquidGlass>0f,help=androidx.compose.ui.res.stringResource(R.string.liquid_glass_toggle_help)){
+        liquidGlass=if(it)1f else 0f;prefs.edit().putFloat("liquid_glass",liquidGlass).apply();restart()
+       }
        InfoLabel("Glass / effect resolution · $effectResolution%","Shared by both modes. Default: 100% of each screen dimension. This slider sets the maximum when adaptive resolution is on. Higher values add detail and GPU work. Advanced 4× Supersampling doubles the selected dimensions.")
        Slider(value=effectResolution.toFloat(),onValueChange={effectResolution=((it/25f).roundToInt()*25).coerceIn(25,100)},valueRange=25f..100f,steps=2,onValueChangeFinished={prefs.edit().putInt(GlassEffectSettings.RESOLUTION_KEY,effectResolution).apply();restart()})
        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf(25,50,75,100).forEach{Text("$it%",style=MaterialTheme.typography.bodySmall)}}

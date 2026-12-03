@@ -13,6 +13,7 @@ internal object HomeFrames {
  private val validationWorker=Executors.newSingleThreadExecutor()
  private val main=Handler(Looper.getMainLooper())
  private val pacing=HomeCapturePacing() // worker-only; no cooldown for a rejected preflight
+ private val wallpaperCache=WallpaperScaleCache() // worker-only
  private var busy=false
  var status="Home window capture: idle";private set
  private fun guard(task:Int,physical:String):Bundle{
@@ -36,6 +37,7 @@ internal object HomeFrames {
    var capturedBounds:Rect?=null;var geometry="unmeasured"
    var windowId=-1;var submitted=false;var screenshotError=0;var retry=50L
    val began=SystemClock.elapsedRealtime();var preflightMs=-1L;var screenshotMs=-1L;var validationMs=-1L;var buildMs=-1L
+   var readbackMs=-1L;var wallpaperMs=-1L;var composeMs=-1L;var levelsMs=-1L
    var validation:java.util.concurrent.Future<*>?=null
    try{
     val window=source.window();windowId=window.id
@@ -71,7 +73,13 @@ internal object HomeFrames {
       }finally{validationMs=SystemClock.elapsedRealtime()-validationAt}
      }
      val hardware=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)?:error("Home buffer unreadable")
-     try{raw=hardware.copy(Bitmap.Config.ARGB_8888,false)?:error("Home pixels unreadable")}finally{hardware.recycle()}
+     // Read back only at the size the composed image uses (max 1440 px), scaled on the GPU first:
+     // a full-size readback blocked the animation's RenderThread for ~115 ms during the fold.
+     val readScale=minOf(1f,1440f/maxOf(source.width,source.height))
+     val (rw,rh)=HardwareReadback.size(buffer.width,buffer.height,readScale)
+     val readbackAt=SystemClock.elapsedRealtime()
+     try{raw=HardwareReadback.scaled(hardware,rw,rh)}finally{hardware.recycle()}
+     readbackMs=SystemClock.elapsedRealtime()-readbackAt
     }
     val sample=Bitmap.createScaledBitmap(raw!!,64,64,true)
     val colors=IntArray(4096);try{sample.getPixels(colors,0,64,0,0,64,64)}finally{if(sample!==raw)sample.recycle()}
@@ -80,12 +88,21 @@ internal object HomeFrames {
     val scale=minOf(1f,1440f/maxOf(source.width,source.height));val w=(source.width*scale).toInt().coerceAtLeast(1);val h=(source.height*scale).toInt().coerceAtLeast(1)
     image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
     val canvas=Canvas(image!!);val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(source.wallpaper,source.crop,Rect(0,0,w,h),paint)
+    // The wallpaper crop scaled to w x h is reused between folds (same pixels as drawing it here).
+    val wallpaperAt=SystemClock.elapsedRealtime()
+    canvas.drawBitmap(wallpaperCache.get(source.wallpaper,source.crop,w,h),0f,0f,null)
+    wallpaperMs=SystemClock.elapsedRealtime()-wallpaperAt
+    val composeAt=SystemClock.elapsedRealtime()
     val b=capturedBounds!!;canvas.drawBitmap(raw!!,null,RectF(b.left*scale,b.top*scale,b.right*scale,b.bottom*scale),paint)
     val small=minOf(1f,320f/maxOf(raw!!.width,raw!!.height))
     layer=Bitmap.createScaledBitmap(raw!!,(raw!!.width*small).toInt().coerceAtLeast(1),(raw!!.height*small).toInt().coerceAtLeast(1),true)
     if(layer===raw)layer=raw!!.copy(Bitmap.Config.ARGB_8888,false)
+    composeMs=SystemClock.elapsedRealtime()-composeAt
+    val levelsAt=SystemClock.elapsedRealtime()
     if(blur){var level=image!!;repeat(7){level=Bitmap.createScaledBitmap(level,maxOf(1,level.width/2),maxOf(1,level.height/2),true);levels.add(level)}}
+    // Start the GPU upload now, so it does not land inside the first animation frame that draws them.
+    image!!.prepareToDraw();levels.forEach{it.prepareToDraw()};layer?.prepareToDraw()
+    levelsMs=SystemClock.elapsedRealtime()-levelsAt
     buildMs=SystemClock.elapsedRealtime()-captureAt-screenshotMs
     validation!!.get() // Never deliver unvalidated pixels, even if rendering is already prepared.
     note="HOME_ISOLATED_WINDOW window=${window.id}; wallpaper drawn behind launcher once; $content; content heuristic, not optical proof"
@@ -104,7 +121,7 @@ internal object HomeFrames {
    }
    if(windowId>=0)retry=maxOf(retry,pacing.delayMs(windowId,SystemClock.uptimeMillis()))
    val output=frame;val message=note;val finished=SystemClock.elapsedRealtime();val retryMs=retry
-   val timing="HOME_CAPTURE_TIMING physical=$physical task=$task window=$windowId requested=$submitted accepted=${output!=null} queueMs=${began-now} preflightMs=$preflightMs screenshotMs=$screenshotMs validationMs=$validationMs buildMs=$buildMs validationOverlapsBuild=true workerMs=${finished-began} retryMs=$retryMs geometry=$geometry"
+   val timing="HOME_CAPTURE_TIMING physical=$physical task=$task window=$windowId requested=$submitted accepted=${output!=null} queueMs=${began-now} preflightMs=$preflightMs screenshotMs=$screenshotMs validationMs=$validationMs buildMs=$buildMs readbackMs=$readbackMs wallpaperMs=$wallpaperMs wallpaperCached=${wallpaperCache.lastHit} composeMs=$composeMs levelsMs=$levelsMs validationOverlapsBuild=true workerMs=${finished-began} retryMs=$retryMs geometry=$geometry"
    main.post{busy=false;status=message+"\n"+timing+" deliveryMs=${SystemClock.elapsedRealtime()-finished}";RecoveryLog.add(status);done(output,message,retryMs)}
   }
  }

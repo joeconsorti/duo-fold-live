@@ -18,11 +18,22 @@ final class AppCaptureIdentity {
  }
  // Called only after the same window blocks passed the exact-task visibility guard.
  static AppCaptureIdentity readGuarded(String[] windows,int task,int display){
+  return readGuarded(windows,task,display,null,false);
+ }
+ /** Home variant: fully transparent overlay windows (see {@link HomeWindowEvidence#invisibleOverlay}) and a window
+  * already judged stale (see {@link HomeWindowEvidence#staleFade}) are left out of the identity checks. */
+ static AppCaptureIdentity readGuardedHome(String[] windows,int task,int display){
+  return readGuarded(windows,task,display,HomeWindowEvidence.staleWindow(task),true);
+ }
+ /** staleWindow: a Home window already judged stale (stuck faded); it is left out of draw, alpha and owner checks. */
+ private static AppCaptureIdentity readGuarded(String[] windows,int task,int display,String staleWindow,boolean home){
   long owner=-1;TreeSet<String> selected=new TreeSet<>();
   for(String block:windows){
    if(!block.trim().startsWith("Window #")||number(block,"mDisplayId")!=display||number(block,"taskId")!=task||
       !block.contains("mHasSurface=true")||!block.contains("isOnScreen=true"))continue;
    if(Pattern.compile("\\bshown=false\\b|\\bmLastHidden=true\\b|\\bmPolicyVisibility=false\\b").matcher(block).find())continue;
+   if(staleWindow!=null&&block.contains(staleWindow))continue;
+   if(home&&HomeWindowEvidence.invisibleOverlay(block))continue;
    if(!block.contains("isReadyForDisplay()=true")||!Pattern.compile("\\bmDrawState=HAS_DRAWN\\b").matcher(block).find())
     throw new IllegalStateException("APP_WINDOW_DRAW_PENDING");
    Matcher alpha=Pattern.compile("\\bmShownAlpha=([^\\s]+)").matcher(block);

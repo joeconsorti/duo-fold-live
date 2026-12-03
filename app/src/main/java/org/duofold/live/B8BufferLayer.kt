@@ -54,6 +54,16 @@ internal class B8BufferLayer(
   // Do not hide, clear or replace the layer. Compositor-owned old-size slots
   // count toward the same three-slot cap until their release fences signal.
  }
+ /** Whether draw() would find (or may allocate) a buffer now, using the same rules as draw().
+  * With submit pacing a slower panel (e.g. the cover during the fold) can hold all three buffers;
+  * the caller then waits a vsync instead of drawing a frame that would only be counted as a miss. */
+ fun canDraw():Boolean{
+  if(closed)return false
+  val live=slots.filter{!(it.closed&&!it.drawing)}
+  if(live.any{!it.busy&&!it.closed&&!it.drawing&&it.w==width&&it.h==height})return true
+  val reclaimable=live.count{!it.busy&&!it.drawing&&!it.closed&&(it.w!=width||it.h!=height)}
+  return live.size-reclaimable<3
+ }
  fun draw(paint:(Canvas)->Unit,presented:()->Unit,failed:(String)->Unit,rootCrop:()->Rect?,canSubmit:()->Boolean,latched:()->Unit):Boolean {
   if(closed)return false
   slots.filter{!it.busy&&!it.drawing&&(it.w!=width||it.h!=height)}.forEach{it.close()}

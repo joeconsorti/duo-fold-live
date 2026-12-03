@@ -3,6 +3,8 @@ package org.duofold.live;
 final class RenderQuality {
  static final float DEFAULT_BLUR=.75f;
  static final float DEFAULT_GLASS=.5f;
+ static final float DEFAULT_LIQUID=1f;
+ static float liquid(float value){return Float.isFinite(value)?Math.max(0,Math.min(1.5f,value)):DEFAULT_LIQUID;}
  static final int DEFAULT_RESOLUTION=100;
  static int resolution(int value){return value==25||value==50||value==75||value==100?value:DEFAULT_RESOLUTION;}
  static int bufferDimension(int logical,int percent,boolean aa,int method){

@@ -14,6 +14,8 @@ final class B8FramePipeline {
   drawing=++serial;outstanding.put(drawing,now);peak=Math.max(peak,outstanding.size());return drawing;
  }
  void latched(long ticket){if(drawing==ticket)drawing=0;}
+ /** The frame's buffer transaction is being applied: the next frame may be recorded (still max 2 outstanding). */
+ void submitted(long ticket){if(drawing==ticket)drawing=0;}
  boolean complete(long ticket){
   if(outstanding.remove(ticket)==null)return false;
   latched(ticket);
@@ -24,5 +26,5 @@ final class B8FramePipeline {
  boolean contains(long ticket){return outstanding.containsKey(ticket);}
  boolean pending(){return !outstanding.isEmpty();}
  long oldestAge(long now){return outstanding.isEmpty()?0:Math.max(0,now-outstanding.values().iterator().next());}
- String report(){return "inFlight="+outstanding.size()+" peakInFlight="+peak+" limit=2; latch-paced, release-fence buffer reuse";}
+ String report(){return "inFlight="+outstanding.size()+" peakInFlight="+peak+" limit=2; submit-paced, release-fence buffer reuse";}
 }
