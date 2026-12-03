@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Glass Lab -->
+    <string name="glass_lab_width">Liquid Glass (width) %</string>
+    <string name="glass_lab_intensity">Intensity (strength) %</string>
+    <string name="glass_lab_corner">Corner radius (glass and window) %</string>
+    <string name="glass_lab_applied">Applied: Liquid Glass width %1$d%%, Intensity %2$d%%, Blur %3$d%%</string>
+
+    <!-- Main screen: Liquid Glass on/off -->
+    <string name="liquid_glass_toggle">Liquid Glass</string>
+    <string name="liquid_glass_toggle_help">Adds edge refraction, a bright glass rim and slight color dispersion to the fold. Shape and strength are set in Glass Lab. On by default.</string>
+</resources>

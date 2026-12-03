@@ -42,3 +42,12 @@ import androidx.compose.ui.unit.dp
   }
  }
 }
+@Composable internal fun GlassLabInvitation(onClick:()->Unit){
+ Row(Modifier.fillMaxWidth().heightIn(min=112.dp).clip(RoundedCornerShape(20.dp)).clickable(role=Role.Button,onClick=onClick).background(Brush.linearGradient(listOf(Color(0xff253c52),Color(0xff302b49))),RoundedCornerShape(20.dp)).padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(20.dp)){
+  androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.glass_lab_icon),contentDescription=null,modifier=Modifier.width(100.dp).height(80.dp),contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+   Text("Open Glass Lab",style=MaterialTheme.typography.titleMedium)
+   Text("Test the glass effect on both screens. →",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+ }
+}

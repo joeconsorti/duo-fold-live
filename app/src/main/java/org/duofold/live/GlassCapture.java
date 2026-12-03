@@ -111,7 +111,7 @@ final class GlassCapture extends Binder {
      String[] windows=EndpointWindowState.blocks(windowDump);
      String guard=code==11?EndpointWindowState.workspaceGuard(windows,workspace,displayId):code==9?HomeWindowEvidence.guard(windows,exactTask,displayId):EndpointWindowState.captureGuard(windows,exactTask,displayId);
      if(!guard.equals("READY; HAS_DRAWN"))throw new IllegalStateException("CAPTURE_GUARD_BEFORE "+guard);
-     if(code==5||code==9)appIdentity=AppCaptureIdentity.readGuarded(windows,exactTask,displayId);
+     if(code==5||code==9)appIdentity=code==9?AppCaptureIdentity.readGuardedHome(windows,exactTask,displayId):AppCaptureIdentity.readGuarded(windows,exactTask,displayId);
      if(code==9)wallpaperIdentity=HomeWallpaperIdentity.read(windows,displayId,appIdentity.uid);
     }
     int w=info.getClass().getField("logicalWidth").getInt(info),h=info.getClass().getField("logicalHeight").getInt(info);
@@ -168,7 +168,7 @@ final class GlassCapture extends Binder {
      String[] windows=EndpointWindowState.blocks(windowDump);
      String guard=code==11?EndpointWindowState.workspaceGuard(windows,workspace,displayId):code==9?HomeWindowEvidence.guard(windows,exactTask,displayId):EndpointWindowState.captureGuard(windows,exactTask,displayId);
      if(!guard.equals("READY; HAS_DRAWN")){bitmap.recycle();throw new IllegalStateException("CAPTURE_GUARD_AFTER "+guard);}
-     if(appIdentity!=null)appIdentity.requireSame(AppCaptureIdentity.readGuarded(windows,exactTask,displayId));
+     if(appIdentity!=null)appIdentity.requireSame(code==9?AppCaptureIdentity.readGuardedHome(windows,exactTask,displayId):AppCaptureIdentity.readGuarded(windows,exactTask,displayId));
      if(wallpaperIdentity!=null)wallpaperIdentity.requireSame(HomeWallpaperIdentity.read(windows,displayId,appIdentity.uid));
      if(code==11&&!workspaceBefore.signature.equals(MultiWindowTasks.requireTasks(workspace).signature)){bitmap.recycle();throw new IllegalStateException("Workspace changed during capture");}
      if(code==9&&!homeIdentity.equals(HomeCaptureIdentity.focused(false))){bitmap.recycle();throw new IllegalStateException("Home changed during capture");}
@@ -194,7 +194,7 @@ final class GlassCapture extends Binder {
       result.putBoolean("opaqueAppReference",bands.opaqueReference());
       result.putString("provenance","selectedTask="+exactTask+" display="+displayId+" ownerUid="+appIdentity.uid+" windows="+appIdentity.windows+" stable before/after; owner-filtered display; "+bands.report()+"; explicit Duo/photo exclusions; not task-isolated or optical proof");
      }
-     if(code==9)result.putString("provenance","selectedTask="+exactTask+" display="+displayId+" launcherOwner="+appIdentity.uid+" registeredWallpaperOwner="+wallpaperIdentity.uid+"; stable before/after; composed Home retained once, wallpaper UID filter=off; launcher probe validation only; "+java.util.Arrays.toString(result.getIntArray("homeContent"))+" alpha counts; "+result.getString("homeAgreement")+"; pairMs="+result.getLong("homePairMs")+" guardedTotalMs="+(SystemClock.elapsedRealtime()-captureStarted)+"; separate captures, not task-isolated or optical proof");
+     if(code==9)result.putString("provenance","selectedTask="+exactTask+" display="+displayId+" launcherOwner="+appIdentity.uid+" registeredWallpaperOwner="+wallpaperIdentity.uid+"; stable before/after; composed Home retained once, wallpaper UID filter=off; launcher probe validation only; "+java.util.Arrays.toString(result.getIntArray("homeContent"))+" alpha counts; "+result.getString("homeAgreement")+"; pairMs="+result.getLong("homePairMs")+" guardedTotalMs="+(SystemClock.elapsedRealtime()-captureStarted)+"; separate captures, not task-isolated or optical proof"+(HomeWindowEvidence.staleWindow(exactTask)!=null?"; staleFadeIgnored="+HomeWindowEvidence.staleWindow(exactTask):""));
     }
     java.util.ArrayList<Bundle> bars=new java.util.ArrayList<>();
     for(SystemBarRegions.Region region:appIdentity!=null?java.util.Collections.<SystemBarRegions.Region>emptyList():SystemBarRegions.stable(SystemBarRegions.parse(barBefore,displayId,w,h),SystemBarRegions.parse(barAfter,displayId,w,h))){

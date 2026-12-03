@@ -52,6 +52,10 @@ internal object DuoGlassShader {
  uniform float endStretch;
  uniform float startupEasing;
  uniform float verticalCompression;
+ uniform float liquid;
+ uniform float lgBevel;    // width of the refraction band (1 = default)
+ uniform float lgStrength; // how much the band bends the picture (1 = default)
+ uniform float lgCorner;   // 0 = sharp corners, 1 = fully rounded corners
  float coverAt(float x,float t){
   float a=3.141592654-t,c=cos(a),sn=sin(a);
   float hx=-0.23396,hz=-0.550084,px=hx-x*7.73936;
@@ -91,6 +95,35 @@ internal object DuoGlassShader {
  }
 
  // Shade in physical panel coordinates, independently of the stretched texture.
+ // Smooth, non-repeating flow field made of warped sine waves (no grid, so no blocky cells).
+ // Content refracted from beyond the panel edge is mirrored back in, not smeared from the border row.
+ float2 lgMir(float2 u){return clamp(float2(1.0)-abs(float2(1.0)-abs(u)),float2(0.0),float2(1.0));}
+ float2 lgFlow(float2 q,float t){
+  float2 w=float2(sin(q.y*1.9+t*1.3)+0.5*sin(q.x*2.7-t),cos(q.x*1.6-t*0.9)+0.5*cos(q.y*2.9+t*1.7));
+  q+=0.6*w;
+  return float2(sin(q.x*1.3+q.y*2.1+t)+0.6*sin(q.y*3.1-q.x*1.1-t*1.4),cos(q.y*1.2-q.x*2.3-t*0.8)+0.6*cos(q.x*3.3+q.y*0.9+t*1.1))*0.5;
+ }
+ // Soft round "drops" of glass scattered at random (one jittered drop per cell, gaussian profile).
+ // Returns (offset.xy toward the drop centre = magnifying lens, height gradient.xy).
+ float4 lgDrops(float2 q){
+  float2 id0=floor(q);
+  float2 off=float2(0.0);
+  float2 grad=float2(0.0);
+  for(int j=-1;j<=1;j++){
+   for(int i=-1;i<=1;i++){
+    float2 id=id0+float2(float(i),float(j));
+    float2 r=fract(sin(float2(dot(id,float2(127.1,311.7)),dot(id,float2(269.5,183.3))))*43758.5453);
+    float amp=step(0.3,r.y)*(0.55+0.45*r.y);
+    float2 c=id+0.5+(r-0.5)*0.55;
+    float rad=0.30+0.22*r.x;
+    float2 dq=q-c;
+    float g=exp(-dot(dq,dq)/(rad*rad))*amp;
+    off+=-dq*g*1.3;
+    grad+=-2.0*dq/(rad*rad)*g;
+   }
+  }
+  return float4(off,grad);
+ }
  float windowShadeEdge(float axis,float isInner,float isFallback){
   return clamp(isInner>0.5 ? (isFallback>0.5 ? 1.0-axis : 1.0-2.0*axis) : axis,0.0,1.0);
  }
@@ -114,6 +147,15 @@ internal object DuoGlassShader {
   if(inner>0.5 && fallback<0.5 && axis>=0.5+seamOffset) return half4(0);
   float across=mix(uv.y,uv.x,horizontal);
   float a=foldRadians;
+  // The real hinge shows a visible gap long before the screen reacts, because the pose starts very flat.
+  // Lead the first degrees of the motion (ease-out); both ends of the range stay exactly where they were.
+  {
+   float pr0=inner>0.5 ? a/1.570796327 : (3.141592654-a)/1.570796327;
+   if(pr0>0.0 && pr0<1.0){
+    float pr1=1.0-pow(1.0-pr0,1.0);
+    a=inner>0.5 ? pr1*1.570796327 : 3.141592654-pr1*1.570796327;
+   }
+  }
   float c=cos(a), sn=sin(a);
   float width=inner>0.5 ? 15.7987 : 7.73936;
   float px=inner>0.5 ? (-7.89935+axis*width) : (-0.23396-axis*width);
@@ -181,24 +223,73 @@ internal object DuoGlassShader {
   sourceUV=sourceUV*sampleScale+sampleOffset;
   float shaderProgress=inner>0.5 ? clamp(a/1.570796327,0.0,1.0) : clamp((3.141592654-a)/1.570796327,0.0,1.0);
   float motion=smoothstep(0.0,1.0,shaderProgress);
+  // Smoke and blur lead the motion (they appear together with the gap); the geometry itself follows the real angle.
+  float motionL=smoothstep(0.0,1.0,1.0-pow(1.0-clamp(shaderProgress,0.0,1.0),1.6));
   // Keep the 72 source-pixel reference radius, including the image's black margins.
   float shadeEdge=windowReveal>0.5 ? windowShadeEdge(axis,inner,fallback) : edge;
   float blurEdge=shadeEdge;
   if(inner>0.5 && fallback<0.5)blurEdge=(shadeEdge+2.0*seamOffset)/(1.0+2.0*seamOffset);
   if(reflectedCover>0.5)blurEdge=max(blurEdge,(2.0*seamOffset-axis)/(1.0+2.0*seamOffset));
-  float radius=72.0*motion*pow(clamp(blurEdge,0.0,1.0),1.35);
+  float radius=72.0*motionL*pow(clamp(blurEdge,0.0,1.0),1.35);
   radius*=blurStrength*(inner>0.5?1.25:1.0);
+  // Liquid Glass, part 1: a lens at the panel borders. Content near the free edge and the
+  // top/bottom borders is pulled inward (magnified), growing with the fold. liquid=0 changes nothing.
+  // On the cover the fold progress only reaches full strength right at the display handoff, so
+  // the effect there is brought in earlier and its rim is a little wider.
+  float lgDrive=inner>0.5?motion:smoothstep(0.0,0.3,shaderProgress);
+  float lgL=liquid*lgDrive;
+  float lgBend=0.0;
+  float2 lgDir=float2(0.0);
+  // All Liquid Glass displacement goes here and only moves where the COLOR is read from.
+  // The coverage (the silhouette of the panel) is always computed from the undisplaced sourceUV,
+  // so the borders stay exactly where they were and perfectly straight.
+  float2 lgOff=float2(0.0);
+  float lgFree=1.0-clamp(shadeEdge,0.0,1.0);
+  float lgTop=min(across,1.0-across);
+  // (Removed 2026-12-02: wavy patches lgFlow/lgPatch/lgMask were computed per pixel but never used.)
+  if(lgL>0.001){
+   // Bubble-like bevel: a circular profile, gentle inside and steep right at the border, like the edge of a glass dome.
+   float lgPA=1.0-clamp(lgFree/(0.16*max(lgBevel,0.05)),0.0,1.0);
+   float bendA=1.0-sqrt(max(1.0-lgPA*lgPA,0.0));
+   float lgTopSide=across<0.5?1.0:0.0; // the top edge is over smooth wallpaper, so its lens is wider and stronger
+   float lgPB=1.0-clamp(lgTop/(mix(0.125,0.135,lgTopSide)*max(lgBevel,0.05)),0.0,1.0);
+   float bendB=(1.0-sqrt(max(1.0-lgPB*lgPB,0.0)))*mix(1.0,1.1,lgTopSide);
+   float signAxis=inner>0.5?1.0:-1.0;
+   float signAcross=across<0.5?1.0:-1.0;
+   // Corners: where the free edge and the top/bottom border meet, the two pulls are blended softly
+   // (as in Folio's LiquidGlassRim) instead of taking max(), which drew a diagonal crease.
+   // The direction is weighted by how deep the pixel is in each border (squared), and the strength
+   // is a smooth union (4-norm) of the two bevels, so the passage between the borders is continuous.
+   // lgCorner still blends toward the old circular corner.
+   float lgWA=lgPA*lgPA;
+   float lgWB=lgPB*lgPB;
+   float2 lgN=float2(lgWA,lgWB);
+   lgN=lgN/(length(lgN)+0.0001);
+   float bendA2=bendA*bendA;
+   float bendB2=bendB*bendB;
+   float lgSoft=sqrt(sqrt(bendA2*bendA2+bendB2*bendB2));
+   float2 lgRound=float2(bendA,bendB);
+   lgRound=lgRound/max(1.0,length(lgRound));
+   float2 lgV=mix(lgN*lgSoft,lgRound,clamp(lgCorner,0.0,1.0));
+   lgDir=float2(signAxis*lgV.x,signAcross*lgV.y)*0.115*lgStrength*lgL;
+   lgBend=mix(lgSoft,min(length(float2(bendA,bendB)),1.0),clamp(lgCorner,0.0,1.0));
+   lgOff+=horizontal>0.5?lgDir.yx:lgDir;
+   // (Removed 2026-12-02: part 1b travelling band and part 1c lgDrops were disabled in v6 — their
+   // offsets were 0 — but lgDrops' 3x3 loop and the band math still ran for every pixel.)
+  }
+  // The refracted border stays crisp: no blur right where the lens bends the picture.
+  radius*=1.0-0.85*clamp(lgBend,0.0,1.0)*clamp(lgL,0.0,1.0);
   float2 footprint=max((0.5+aaStrength)/texSize,float2(radius)*0.75/texSize);
   half3 color=half3(0);
   float support=0.0;
   if(radius<0.01){
    float2 coverage=smoothstep(-footprint,footprint,sourceUV)*(1.0-smoothstep(1.0-footprint,1.0+footprint,sourceUV));
    support=coverage.x*coverage.y;
-   color=sampleLevel(clamp(sourceUV,float2(0),float2(1))*texSize,0.0)*half(support);
+   color=sampleLevel(lgMir(clamp(sourceUV,float2(0),float2(1))+lgOff)*texSize,0.0)*half(support);
   }else if(lightBlur>0.5){
    float2 coverage=smoothstep(-footprint,footprint,sourceUV)*(1.0-smoothstep(1.0-footprint,1.0+footprint,sourceUV));
    support=coverage.x*coverage.y;
-   color=sampleLevel(clamp(sourceUV,float2(0),float2(1))*texSize,log2(max(1.0,radius)))*half(support);
+   color=sampleLevel(lgMir(clamp(sourceUV,float2(0),float2(1))+lgOff)*texSize,log2(max(1.0,radius)))*half(support);
   }else{
   for(int y=-2;y<=2;y++) {
    for(int x=-2;x<=2;x++) {
@@ -208,9 +299,22 @@ internal object DuoGlassShader {
     float2 coverage=smoothstep(-footprint,footprint,sampleUV)*(1.0-smoothstep(1.0-footprint,1.0+footprint,sampleUV));
     float weight=coverage.x*coverage.y*wx*wy/256.0;
     support+=weight;
-    color+=sampleLevel(clamp(sampleUV,float2(0),float2(1))*texSize,log2(max(1.0,radius)))*half(weight);
+    color+=sampleLevel(lgMir(clamp(sampleUV,float2(0),float2(1))+lgOff)*texSize,log2(max(1.0,radius)))*half(weight);
    }
   }
+  }
+  // Rounded window: lgCorner also rounds the corners of the moving panel itself (0 = square,
+  // 1 = radius of 9% of the short side). Computed on the undisplaced sourceUV like the coverage,
+  // and folded into support so the backdrop fill and the glass rim follow the rounded shape.
+  float winR=clamp(lgCorner,0.0,1.0)*0.09*min(texSize.x,texSize.y);
+  if(winR>0.5){
+   float2 winQ=sourceUV*texSize-texSize*0.5;
+   float2 winD=abs(winQ)-(texSize*0.5-float2(winR));
+   float winSd=length(max(winD,float2(0.0)))+min(max(winD.x,winD.y),0.0)-winR;
+   float winAa=0.5+aaStrength+radius*0.75;
+   float winMask=1.0-smoothstep(-winAa,winAa,winSd);
+   support*=winMask;
+   color*=half(winMask);
   }
   if(appPreview>0.5 && support<1.0){
    // All projected app samples use the same filtered texture as Home. Fill
@@ -223,8 +327,66 @@ internal object DuoGlassShader {
    float weight=coverBackdropWeight(coordinate,mix(footprint.x,footprint.y,horizontal),support);
    if(weight>0.0)color+=content.eval(clamp((p-origin)/extent,float2(0),float2(1))*texSize).rgb*half(weight);
   }
-  float darkening=windowShadeAmount(motion,shadeEdge,intensity);
+  // Liquid Glass, part 2: slight color dispersion along the lens edges.
+  float lgVisible=(appPreview>0.5||fillCoverHinge>0.5)?1.0:clamp(support,0.0,1.0);
+  if(lgL>0.001 && lgBend>0.02){
+   float2 dd=lgDir;
+   if(horizontal>0.5)dd=dd.yx;
+   dd=dd/(length(dd)+0.00001)*0.022*lgL*lgBend;
+   float lodv=log2(max(1.0,radius));
+   half3 cm=sampleLevel(lgMir(clamp(sourceUV,float2(0),float2(1))+lgOff)*texSize,lodv);
+   half3 cr=sampleLevel(lgMir(clamp(sourceUV,float2(0),float2(1))+lgOff+dd)*texSize,lodv);
+   half3 cb=sampleLevel(lgMir(clamp(sourceUV,float2(0),float2(1))+lgOff-dd)*texSize,lodv);
+   half w=half(clamp(lgBend,0.0,1.0)*0.8*lgVisible);
+   color.r+=(cr.r-cm.r)*w;
+   color.b+=(cb.b-cm.b)*w;
+  }
+  float darkening=windowShadeAmount(motionL,shadeEdge,intensity);
   color*=half(1.0-darkening);
+  // Liquid Glass, part 3: bright rim, moving glint and a little extra color inside the glass.
+  if(lgL>0.001){
+   float rimLine=1.0-smoothstep(0.0,inner>0.5?0.02:0.035,lgFree);
+   float rimGlow=exp(-lgFree*16.0);
+   float topLine=1.0-smoothstep(0.0,0.018,lgTop);
+   float sheen=0.2+0.8*clamp(1.0-0.5*uv.x-0.5*uv.y,0.0,1.0); // light comes from the top-left, fades toward the bottom-right
+   float glintPos=0.2+0.6*shaderProgress;
+   float glintD=(shadeEdge-glintPos)*5.0;
+   float glint=exp(-glintD*glintD);
+   float spec=(0.55*rimLine+0.08*rimGlow+0.5*topLine)*sheen;
+   float vib=smoothstep(0.0,0.6,shadeEdge);
+   half lum=dot(color,half3(0.299,0.587,0.114));
+   float lgInner=inner>0.5?0.35:1.0; // the inner panel keeps the original depth shading; glass touches it much less
+   color=mix(half3(lum),color,half(1.0+0.35*lgL*vib*lgInner));
+   color+=half3(half(spec*0.42*lgL*lgVisible))+half3(half(glint*0.07*lgL*lgVisible*lgInner));
+   // Frosted glass: soft white haze that thickens toward the rim, plus a faint pink/cyan tint on the rim.
+   float lgBandH=clamp(exp(-lgFree*9.0)+0.5*exp(-lgTop*14.0),0.0,1.0);
+   float lgHaze=clamp(lgL*lgVisible*(0.04+0.025*rimGlow)*lgInner*(0.15+0.85*lgBandH),0.0,0.5);
+   half3 lgLight=clamp(color*1.35+half3(0.06),half3(0.0),half3(1.0)); // veil takes the wallpaper's own colour, not white
+   color=mix(color,lgLight,half(lgHaze*3.0));
+   // Rim light takes its colour from the wallpaper behind (brightened, more saturated), never a fixed tint.
+   // The lit colours of the wallpaper (reds, oranges, pinks...) glow along the rim, like Apple's glass
+   // picking up the bright things next to its edge; neutral/dark areas stay quiet.
+   float lgBand=clamp(exp(-lgFree*9.0)+0.5*exp(-lgTop*14.0),0.0,1.0);
+   half3 lgSat=mix(half3(lum),color,half(2.4));
+   half lgChroma=half(clamp((max(color.r,max(color.g,color.b))-min(color.r,min(color.g,color.b)))*2.2,0.0,1.0));
+   half3 lgRimCol=clamp(lgSat*1.35+half3(0.04),half3(0.0),half3(1.0));
+   color=mix(color,lgRimCol,half(lgBand*lgL*lgVisible)*(0.25+0.55*lgChroma));
+   // Ray-traced look: the bright colours just inside the glass are mirrored onto its border line.
+   // As in Folio's LiquidGlassRim, the extra texture read is done only inside the thin rim band:
+   // where lgThin < 0.004 the blend weight is below about 1/255 (invisible), so it is skipped.
+   float lgThin=clamp(exp(-lgFree*28.0)+0.7*exp(-lgTop*34.0),0.0,1.0);
+   if(lgThin>0.004){
+    float2 lgIn=lgDir;
+    if(horizontal>0.5)lgIn=lgIn.yx;
+    lgIn=lgIn/(length(lgIn)+0.00001);
+    half3 lgRefl=sampleLevel(lgMir(clamp(sourceUV,float2(0),float2(1))+lgIn*0.07)*texSize,3.0);
+    half lgRl=dot(lgRefl,half3(0.299,0.587,0.114));
+    half3 lgReflCol=clamp(mix(half3(lgRl),lgRefl,half(2.6))*1.5,half3(0.0),half3(1.0));
+    half lgReflChroma=half(clamp((max(lgRefl.r,max(lgRefl.g,lgRefl.b))-min(lgRefl.r,min(lgRefl.g,lgRefl.b)))*2.5,0.0,1.0));
+    color=mix(color,lgReflCol,half(lgThin*lgL*lgVisible*0.8*sheen+lgThin*lgL*lgVisible*0.2)*lgReflChroma);
+   }
+   color=clamp(color,half3(0.0),half3(1.0));
+  }
   float alpha=opaqueContent>0.5?1.0:smoothstep(0.0,(windowReveal>0.5 && startupEasing>0.5)?0.015:0.035,progress);
   if(inner>0.5 && fallback<0.5 && axis>=0.5)alpha*=seamMask;
   return half4(color*half(alpha),half(alpha));
@@ -633,6 +795,11 @@ internal class FrostSurface(context:Context,private val preview:Boolean=false,pr
      shader.setFloatUniform("endStretch",if(quality.getBoolean(if(inner)"inner_enhanced_end_stretch" else "enhanced_end_stretch",true))quality.getFloat(if(inner)"inner_end_stretch" else "end_stretch",if(inner).6f else 1.25f).let{if(it.isFinite())it.coerceIn(if(inner)0f else .8f,1.5f) else if(inner).6f else 1.25f} else .8f)
      val verticalCompression=quality.getFloat(if(inner)"inner_vertical_compression" else "cover_vertical_compression",if(inner).4f else .9f).let{if(it.isFinite())it.coerceIn(0f,2f) else if(inner).4f else .9f}
      shader.setFloatUniform("verticalCompression",verticalCompression)
+     // Liquid Glass is an on/off switch now: any saved value above 0 means on (full effect).
+     shader.setFloatUniform("liquid",if(RenderQuality.liquid(quality.getFloat("liquid_glass",RenderQuality.DEFAULT_LIQUID))>0f)1f else 0f)
+     shader.setFloatUniform("lgBevel",quality.getFloat("lg_bevel",1f).let{if(it.isFinite())it.coerceIn(.5f,2f) else 1f})
+     shader.setFloatUniform("lgStrength",quality.getFloat("lg_strength",1f).let{if(it.isFinite())it.coerceIn(0f,2f) else 1f})
+     shader.setFloatUniform("lgCorner",quality.getFloat("lg_corner",0f).let{if(it.isFinite())it.coerceIn(0f,1f) else 0f})
      shader.setFloatUniform("startupEasing",if(quality.getBoolean(if(inner)"inner_startup_easing" else "startup_easing",true))1f else 0f)
      shader.setFloatUniform("windowReveal",if(quality.getBoolean("window_reveal_v2",true))1f else 0f)
      shader.setFloatUniform("fillCoverHinge",if(fillCoverHinge)1f else 0f)

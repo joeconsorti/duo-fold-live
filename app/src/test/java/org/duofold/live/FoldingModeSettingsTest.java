@@ -92,7 +92,8 @@ public class FoldingModeSettingsTest {
    values.put("glass_render_mode","light");
    FoldingModeSettings.select(prefs,shot);GlassEffectSettings.initialize(prefs);restart();assertRoute(shot);
    assertEquals(resolution,GlassEffectSettings.resolution(prefs));
-   assertEquals(.65f,prefs.getFloat("intensity",0),0);assertEquals(2.25f,prefs.getFloat("blur_strength",0),0);
+   // Glass strength ("intensity") is locked at 50% since 3.7.0; blur keeps the user's value.
+   assertEquals(RenderQuality.DEFAULT_GLASS,prefs.getFloat("intensity",0),0);assertEquals(2.25f,prefs.getFloat("blur_strength",0),0);
    assertEquals(2448*resolution/100,GlassEffectSettings.bufferDimension(prefs,2448));
   }
  }
@@ -106,7 +107,8 @@ public class FoldingModeSettingsTest {
   values.put(GlassEffectSettings.RESOLUTION_KEY,999);values.put("intensity",.75f);values.put("blur_strength",.9f);
   GlassEffectSettings.initialize(prefs);
   assertEquals(100,prefs.getInt(GlassEffectSettings.RESOLUTION_KEY,0));
-  assertEquals(.75f,prefs.getFloat("intensity",0),0);assertEquals(.9f,prefs.getFloat("blur_strength",0),0);
+  // Glass strength is locked at 50% since 3.7.0; blur keeps the user's value.
+  assertEquals(RenderQuality.DEFAULT_GLASS,prefs.getFloat("intensity",0),0);assertEquals(.9f,prefs.getFloat("blur_strength",0),0);
  }
  @Test public void disabledAnimationAndSavedAppearanceArePreserved(){
   values.put("enabled",false);values.put("intensity",.4f);values.put("blur_strength",1.5f);

@@ -1,3 +1,16 @@
+# 3.7.0 — Smoother Duo Mode, Glass Lab, launcher cooperation (community release)
+
+Based on the official 3.6.0 reconstructed source; includes the 3.6.1 community fixes. Tested on one SM-F971B / Android 17. Details and measurements: README "What's new in 3.7.0" and `docs/perfetto-duo-mode-jank-2026-12-02.md`.
+
+- Duo Mode frame pipeline is submit-paced (max 2 frames in flight, release-fence buffer reuse); a panel with no free buffer waits a vsync instead of drawing a dropped frame. Inner screen 102–114 submitted FPS (was ~55).
+- Home/workspace capture is scaled on the GPU before readback (`HardwareReadback`, max 1440 px) and the wallpaper crop is cached per panel size (`WallpaperScaleCache`). Worst readback 114.7 → 10.5 ms; capture build 64–92 → 27–32 ms.
+- Glass shader: removed per-pixel work disabled since v6; rim reflection sampled only inside the rim band. Corners blend the two bevels smoothly (no diagonal crease).
+- Glass Lab in Make it yours with Apply to app: Liquid Glass width, Intensity (strength), Corner radius (glass and moving window). Liquid Glass on the main screen is an on/off switch.
+- Home task of launchers with several activities (e.g. Folio) is accepted; Home is observed, never moved.
+- New read-only `DuoStateProvider` (`content://<package>.state/state`: enabled, api) so launchers can pause their own fold effect and stay-awake helper while the animation is on (Folio PR #726).
+- 3.6.1: Duo Mode no longer stops on the launcher after lock/unlock (transparent overlay / stale faded window rule, `HomeStaleFadeTest`); sharp remembered Home image instead of the blurred placeholder (`B8SharpPolicyTest`).
+- Known limits: very fast folds still start 150–210 ms late (both panels must be powered); occasional unlock wallpaper flashing remains.
+
 # 3.5.4 — Cover-close continuity and motion presets
 
 - Promote the user-tested alpha.7 normal-mode closure behavior: let Android release the cover request at full closure, with the same 1000 ms fallback and cancellation safeguards. User testing on SM-F971U reported that the full-close blackout disappeared. The separate mid-fold display-switch blackout remains.

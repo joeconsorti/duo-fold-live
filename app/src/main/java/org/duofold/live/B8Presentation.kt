@@ -188,6 +188,7 @@ internal object B8Presentation {
     if(frame==null||frame.physicalId!=source){if(homeScene)discardUnpublished(frame);status="B8 presentation waiting for exact outgoing app: $note";retryAt=SystemClock.elapsedRealtime()+(retryDelay?:100);return@captureScene}
     bars?.accept(frame)
     original=frame;heldPanels[source]=frame;livePhysical=source;liveRevision=revision;liveMinStamp=frame.stamp
+    if(homeScene)B8SharpMemory.remember(frame)
     panelShapes[source]=minOf(frame.width,frame.height) to maxOf(frame.width,frame.height)
     attachPanels(host,token,frame)
     windows.forEach{it.invalidate()} // Wake already-prepared renderers on this callback, not the next angle poll.
@@ -240,6 +241,7 @@ internal object B8Presentation {
      if(homeScene&&frame.homeContent!=null){incomingDecision=frame.exclusions;captureEvent(token,"DESTINATION physical=$identity task=$task revision=$rev stamp=${frame.stamp}; $note")}
      bars?.accept(frame)
      heldPanels[identity]=frame;livePhysical=identity;liveRevision=rev;liveMinStamp=frame.stamp
+     if(homeScene)B8SharpMemory.remember(frame)
      if(destination){capturedRevision=rev;capturedPhysical=identity;if(!workspaceScene&&HandoffVisualPolicy.ANIMATION_ENABLED)WallpaperVisibilityProbe.sample(token,"INCOMING_CAPTURE",task,identity,displayId,true)}
      windows.forEach{it.invalidate()}
      if (captureCheck > 0 && !readinessPending)
@@ -354,7 +356,7 @@ internal object B8Presentation {
   if(!app&&!FoldPreviewPolicy.eligible(homeScene,sourceFrame.width,sourceFrame.height,w,h)){normal(canvas,frame,FoldFrameStyle.STANDARD);return}
   var preview=foldPreviews[physical]
   if(preview==null||preview.width!=w||preview.height!=h||preview.rotation!=rotation){
-   preview?.close();preview=FoldPreview(sourceFrame,w,h,rotation,app);foldPreviews[physical]=preview
+   preview?.close();preview=FoldPreview(sourceFrame,w,h,rotation,app,if(!app&&homeScene)B8SharpMemory.recall(physical,w,h,rotation) else null);foldPreviews[physical]=preview
   }
   val native=B8SnapshotPolicy.matches(physical,w,h,rotation,frame.physicalId,frame.width,frame.height,frame.rotation)
   preview.draw(canvas,frame,native,raw,sessionOpenAngle,normal)
@@ -714,6 +716,9 @@ internal object B8Presentation {
     RecoveryLog.add("B8 RASTER_RECONFIGURED session=$token physical=$physical size=${width}x${height} r=$rotation; old pixels retained until new frame")
    }
    if(!geometryMatches()){geometryWait("waiting for matching powered panel geometry");return}
+   // All buffers still held by the compositor (this panel presents slower than we produce): try again on the
+   // next vsync, silently. Drawing anyway only produced BUFFER_STARVED misses and a log write per miss.
+   if(!producer.canDraw()){queued=true;choreographer.postFrameCallback(draw);return}
    producer.preferredFrameRate=preferredRefreshRate(display)
    val now=SystemClock.elapsedRealtime();val raw=LiveAngles.currentAngle()
    if(!raw.isFinite())return
@@ -781,6 +786,11 @@ internal object B8Presentation {
    },{why->if(!closed&&session==token){error=why;blocked=token;clear(why)}}, {if(directMapped)bars?.nativeCrop(physical,width,height,rotation) else null},{
     val current=!closed&&session==token&&pipeline.contains(serial)&&epoch==geometryEpoch&&geometryMatches()&&frame===(heldPanels[physical]?:original)
     if(!current&&!closed&&session==token){pipeline.discard(serial);geometryWait("geometry or image changed before submission");schedule()}
+    // Submit-paced (2026-12-02): the transaction is applied right after this returns true, so the next frame
+    // may start now instead of waiting for SurfaceFlinger's latch one or two vsyncs later. Waiting for the
+    // latch held Duo Mode at ~55 FPS on 120 Hz panels. Still bounded: at most 2 frames outstanding
+    // (B8FramePipeline) and buffers are reused only after their release fence (B8BufferLayer).
+    if(current){pipeline.submitted(serial);if(needsNextFrame())schedule()}
     current
    },{
     if(!closed&&session==token){

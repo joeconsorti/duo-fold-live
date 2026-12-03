@@ -21,7 +21,7 @@ final class GlassEffectSettings {
    .remove("full_resolution_glass").remove("motion_glass_invert");
   if(!prefs.contains(AdaptiveResolution.ENABLED_KEY))edit.putBoolean(AdaptiveResolution.ENABLED_KEY,true);
   // These already match the approved screenshot profile. Keep later user tuning.
-  if(!prefs.contains("intensity"))edit.putFloat("intensity",RenderQuality.DEFAULT_GLASS);
+  edit.putFloat("intensity",RenderQuality.DEFAULT_GLASS); // glass strength is locked at 50%
   if(!prefs.contains("blur_strength"))edit.putFloat("blur_strength",RenderQuality.DEFAULT_BLUR);
   edit.commit();
  }
