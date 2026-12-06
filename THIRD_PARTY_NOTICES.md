@@ -1,5 +1,9 @@
 # Third-party notices
 
+## Liquid Glass (original work, listed here for clarity)
+
+The Liquid Glass shader (the dome-bevel refraction, the thin rim of light and the wallpaper colors reflected on the rim, in `DuoGlass.kt`) and the Glass Lab (`GlassLabActivity.kt`) are original work by 3n1r0pia, Copyright (c) 2026 3n1r0pia. They were written first for this app and then adapted by the same author for Folio (https://github.com/McCal-Codes/folio), where 3n1r0pia allows their use under Folio's MIT license. 3n1r0pia remains the author of the shader in both apps; it does not derive from the upstream components listed below.
+
 This repository preserves the upstream notices in `app/src/main/assets/licenses/` and `upstream/`.
 
 | Component | Source | License |

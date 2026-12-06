@@ -232,6 +232,8 @@ internal object DuoGlassShader {
   if(reflectedCover>0.5)blurEdge=max(blurEdge,(2.0*seamOffset-axis)/(1.0+2.0*seamOffset));
   float radius=72.0*motionL*pow(clamp(blurEdge,0.0,1.0),1.35);
   radius*=blurStrength*(inner>0.5?1.25:1.0);
+  // Liquid Glass (parts 1 to 3 below): Copyright (c) 2026 3n1r0pia. Original work, written first for this app's
+  // Glass Lab and then adapted by the same author for Folio. Authorship stays with 3n1r0pia; see THIRD_PARTY_NOTICES.md.
   // Liquid Glass, part 1: a lens at the panel borders. Content near the free edge and the
   // top/bottom borders is pulled inward (magnified), growing with the fold. liquid=0 changes nothing.
   // On the cover the fold progress only reaches full strength right at the display handoff, so

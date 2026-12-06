@@ -19,7 +19,7 @@ Open **Duo Fold Live**, turn **Enable animation** off, then use **Auto-rotate re
 
 ## What's new in 3.7.0
 
-Community release maintained by Sime90, tested on one Galaxy Z Fold 8 (SM-F971B, Android 17) only. Includes everything in 3.6.1 below. Measurements are in [docs/perfetto-duo-mode-jank-2026-12-02.md](docs/perfetto-duo-mode-jank-2026-12-02.md); they are software traces from one phone, not optical panel measurements.
+Community release maintained by 3n1r0pia (formerly Sime90), tested on one Galaxy Z Fold 8 (SM-F971B, Android 17) only. Includes everything in 3.6.1 below. Measurements are in [docs/perfetto-duo-mode-jank-2026-12-02.md](docs/perfetto-duo-mode-jank-2026-12-02.md); they are software traces from one phone, not optical panel measurements.
 
 **Smoother Duo Mode**
 - **Submit-paced frames.** Duo Mode waited for SurfaceFlinger to latch each frame before recording the next one, which held it at about 55 FPS. The next frame now starts once the previous one is submitted (still at most 2 in flight, buffers reused only after their release fence). App counters: inner screen 102–114 FPS (was ~55); the cover runs at 55–70 because it is at 60 Hz during the fold.
@@ -41,7 +41,7 @@ Community release maintained by Sime90, tested on one Galaxy Z Fold 8 (SM-F971B,
 
 ## What's new in 3.6.1
 
-Community fix release maintained by Sime90, tested on one Galaxy Z Fold 8 only. Built on 3.6.0; the settings, defaults and animation tuning of 3.6.0 are unchanged.
+Community fix release maintained by 3n1r0pia (formerly Sime90), tested on one Galaxy Z Fold 8 only. Built on 3.6.0; the settings, defaults and animation tuning of 3.6.0 are unchanged.
 
 - **Duo Mode no longer dies on the launcher after the screen is locked.** After a lock/unlock the system could keep reporting a Google overlay window (`GoogleDiscoverWindow`, the Discover/Google feed page of One UI Home) as on screen but fully transparent (`mShownAlpha=0.0`). The Home capture guard treated it as a fading launcher and rejected every Home capture (`HOME_WINDOW_FADED`), so Duo Mode kept working in apps but not on the launcher until a reboot. Only force-stopping One UI Home cleared it.
   - A fully transparent window that is not an activity window is now ignored at once, because it adds nothing to a screenshot.
@@ -262,7 +262,7 @@ Duo Fold Live is the name of this app. The following are separate upstream proje
 
 Contributions to this app:
 
-- **[Sime90](https://github.com/Sime90)**: 3.6.1 lock-screen and Home fixes; 3.7.0 Glass Lab, Liquid Glass controls, Duo Mode smoothness work and Folio cooperation.
+- **[3n1r0pia](https://github.com/3n1r0pia)** (formerly Sime90): 3.6.1 lock-screen and Home fixes; 3.7.0 Glass Lab, Liquid Glass (the shader is original work by 3n1r0pia, also adapted for Folio), Duo Mode smoothness work and Folio cooperation.
 
 Thank you to the original authors and contributors. These credits do not imply their endorsement of this app. MIT for project code, subject to preserved third-party licenses; see [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the notices bundled under `app/src/main/assets/licenses/`.
 
