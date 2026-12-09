@@ -611,15 +611,15 @@ class MainActivity:ComponentActivity(){
   val scope = rememberCoroutineScope()
   var exporting by remember { mutableStateOf(false) }
   val flashBusy by FlashCapture.running.collectAsState()
-    Text(if(v2Recording)"Record one unfold and one fold with the app you want to test in front. The recorder samples the destination during startup, then alternates panels. The ZIP includes screen images and gaps where capture was unavailable. A camera is needed to measure light from the physical screen. Arming expires after 10 minutes."
-     else "Arm the next six coordinated folds to capture both panels, then leave the phone in its final position for 10 seconds. The target is four images per panel per second during motion. Extract the ZIP and open review.html in a fold folder. Images contain screen content. Arming expires after 10 minutes.",style=MaterialTheme.typography.bodySmall)
-    OutlinedButton(enabled=!flashBusy,onClick={CompositionDiagnostic.arm(this@MainActivity,v2Recording);android.widget.Toast.makeText(this@MainActivity,if(v2Recording)"Recording the next two Live V2 transitions" else "Image diagnostic armed for six folds",android.widget.Toast.LENGTH_SHORT).show()}){Text(if(v2Recording)"Record next 2 Live V2 transitions" else "Arm next 6 folds")}
-    OutlinedButton(enabled=!exporting,onClick={scope.launch{exporting=true;try{
-     val saved=withContext(Dispatchers.IO){DiagnosticDownloads.save(this@MainActivity,CompositionDiagnostic.archive(this@MainActivity))}
-     android.widget.Toast.makeText(this@MainActivity,"Saved to Downloads/DuoFoldLive: $saved",android.widget.Toast.LENGTH_LONG).show()
-    }catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,"ZIP not saved: ${e.message}",android.widget.Toast.LENGTH_LONG).show()}finally{exporting=false}}}){Text("Save ZIP to Downloads")}
-    OutlinedButton(enabled=!exporting,onClick={scope.launch{exporting=true;try{val intent=withContext(Dispatchers.IO){CompositionDiagnostic.export(this@MainActivity)};startActivity(intent)}catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,e.message,android.widget.Toast.LENGTH_LONG).show()}finally{exporting=false}}}){Text("Share composition images")}
-    TextButton(enabled=!flashBusy,onClick={CompositionDiagnostic.clear(this@MainActivity)}){Text("Clear composition images")}
+  Text(if(v2Recording)"Record one unfold and one fold with the app you want to test in front. The recorder samples the destination during startup, then alternates panels. The ZIP includes screen images and gaps where capture was unavailable. A camera is needed to measure light from the physical screen. Arming expires after 10 minutes."
+   else "Arm the next six coordinated folds to capture both panels, then leave the phone in its final position for 10 seconds. The target is four images per panel per second during motion. Extract the ZIP and open review.html in a fold folder. Images contain screen content. Arming expires after 10 minutes.",style=MaterialTheme.typography.bodySmall)
+  OutlinedButton(enabled=!flashBusy,onClick={CompositionDiagnostic.arm(this@MainActivity,v2Recording);android.widget.Toast.makeText(this@MainActivity,if(v2Recording)"Recording the next two Live V2 transitions" else "Image diagnostic armed for six folds",android.widget.Toast.LENGTH_SHORT).show()}){Text(if(v2Recording)"Record next 2 Live V2 transitions" else "Arm next 6 folds")}
+  OutlinedButton(enabled=!exporting,onClick={scope.launch{exporting=true;try{
+   val saved=withContext(Dispatchers.IO){DiagnosticDownloads.save(this@MainActivity,CompositionDiagnostic.archive(this@MainActivity))}
+   android.widget.Toast.makeText(this@MainActivity,"Saved to Downloads/DuoFoldLive: $saved",android.widget.Toast.LENGTH_LONG).show()
+  }catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,"ZIP not saved: ${e.message}",android.widget.Toast.LENGTH_LONG).show()}finally{exporting=false}}}){Text("Save ZIP to Downloads")}
+  OutlinedButton(enabled=!exporting,onClick={scope.launch{exporting=true;try{val intent=withContext(Dispatchers.IO){CompositionDiagnostic.export(this@MainActivity)};startActivity(intent)}catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,e.message,android.widget.Toast.LENGTH_LONG).show()}finally{exporting=false}}}){Text("Share composition images")}
+  TextButton(enabled=!flashBusy,onClick={CompositionDiagnostic.clear(this@MainActivity)}){Text("Clear composition images")}
  }
 
  @Composable private fun Diagnostics(foldingMode: String) {
