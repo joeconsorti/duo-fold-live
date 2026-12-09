@@ -82,6 +82,9 @@ final class BrightnessLogSource implements LiveB8Brightness.SampleReader, AutoCl
  }
  public Map<Long,BrightnessSamples.Sample> read(String phase,long timeoutMs)throws Exception {
   if(timeoutMs<=0)throw new IOException("Brightness observation deadline expired");
+  // At both-ON, use the current command for each physical panel. A quiet
+  // stream already has an answer, including a missing or OFF value.
+  boolean snapshotAtPowerReady=phase.equals("powered");
   long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs,phase.equals("prepare")?150:400));
   synchronized(lock){
    if(closed)throw new IOException("Brightness source closed");
@@ -91,7 +94,7 @@ final class BrightnessLogSource implements LiveB8Brightness.SampleReader, AutoCl
     if(failure!=null)throw failure;
     long now=System.nanoTime();
     boolean drained=drain(active);
-    if(drained&&((!latest.isEmpty()&&revision!=returnedRevision)||now>=deadline)){returnedRevision=revision;return new HashMap<>(latest);}
+    if(drained&&(snapshotAtPowerReady||(!latest.isEmpty()&&revision!=returnedRevision)||now>=deadline)){returnedRevision=revision;return new HashMap<>(latest);}
     if(now>=deadline)throw new IOException("Brightness stream has incomplete or undrained commands");
     TimeUnit.NANOSECONDS.timedWait(lock,Math.min(POLL_NS,deadline-now));
    }

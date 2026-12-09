@@ -53,7 +53,7 @@ public final class WallpaperRestore {
   Context c=context.getApplicationContext();
   org.duofold.live.FoldAwakeDefault.persist(c);
   if(!org.duofold.live.RuntimeControls.wanted(c))return;
-  try{c.startForegroundService(new Intent(c,FoldBackgroundService.class));}catch(Exception e){status="Wallpaper choice saved; open Duo to resume: "+e.getClass().getSimpleName();}
+  try{FoldBackgroundService.refresh(c);}catch(Exception e){status="Wallpaper choice saved; open Duo to resume: "+e.getClass().getSimpleName();}
  }
  public static void tick(Context context){
   Context c=context.getApplicationContext();
@@ -74,6 +74,7 @@ public final class WallpaperRestore {
       if(attempt!=generation||!connecting)return;
       if(connectionTimeout!=null)main.removeCallbacks(connectionTimeout);
       remote=binder;connecting=false;retryAt=0;status="Wallpaper helper connected";
+      tick(c);
       org.duofold.live.RecoveryLog.add("Wallpaper helper: connected after "+(SystemClock.elapsedRealtime()-started)+" ms");
      });}
      public void onServiceDisconnected(ComponentName n){main.post(()->{if(attempt!=generation)return;reconnect();status="Wallpaper helper disconnected; retrying";});}

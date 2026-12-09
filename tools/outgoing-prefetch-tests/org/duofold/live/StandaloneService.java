@@ -1,0 +1,1 @@
+package org.duofold.live;public class StandaloneService extends android.content.Context {public static final Companion Companion=new Companion();public static class Companion {public StandaloneService instance=new StandaloneService();public StandaloneService getInstance(){return instance;}}}

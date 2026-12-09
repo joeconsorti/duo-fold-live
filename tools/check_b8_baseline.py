@@ -16,11 +16,14 @@ SOURCE = ROOT / 'app/src/main/java/org/duofold/live/experimental/b8'
 OLD = b'package org.duofold.powerlab.privatebuild;'
 NEW = b'package org.duofold.live.experimental.b8;'
 manifest = json.loads((ROOT / 'docs/B8-BASELINE-SHA256.json').read_text())
-actual = {p.name for p in SOURCE.glob('*.java')}
+# Untouched, lab-only sources are kept out of the application source set.
+files = {p.name: p for directory in (SOURCE, ROOT / 'tools/b8-lab-checkpoint')
+         for p in directory.glob('*.java')}
+actual = set(files)
 if not set(manifest).issubset(actual):
     raise SystemExit('Baseline file inventory changed; review before updating checkpoint.')
 for name, expected in manifest.items():
-    data = (SOURCE / name).read_bytes()
+    data = files[name].read_bytes()
     if name == 'TaskMover.java':
         data = data.replace(b'pkg.equals("org.duofold.live")', b'pkg.equals("org.duofold.powerlab.privatebuild")')
     if data.count(NEW) != 1:
@@ -34,7 +37,7 @@ plans = ['ExperimentConfig', 'TaskGuard', 'RoutePlan', 'BridgePlan',
 tests = sorted((ROOT / 'tools/b8-tests').glob('*.java'))
 with tempfile.TemporaryDirectory(prefix='duo-b8-check-') as output:
     subprocess.run(['javac', '-source', '8', '-target', '8', '-d', output,
-                    *[str(SOURCE / (p + '.java')) for p in plans],
+                    *[str(files[p + '.java']) for p in plans],
                     *map(str, tests)], check=True)
     for test in tests:
         if test.stem.endswith('Harness'):
@@ -50,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='duo-b8-check-') as output:
         lambdas = Path(sdk) / 'build-tools/35.0.0/core-lambda-stubs.jar'
         subprocess.run(['javac', '-source', '8', '-target', '8', '-proc:none',
                         '-bootclasspath', os.pathsep.join(map(str, [android, lambdas])),
-                        '-d', output, *[str(SOURCE / name) for name in sorted(manifest)]], check=True)
+                        '-d', output, *[str(files[name]) for name in sorted(manifest)]], check=True)
         print('PASS: complete imported core compiles against Android 36')
     else:
         print('Android compile skipped: set ANDROID_HOME to enable it.')

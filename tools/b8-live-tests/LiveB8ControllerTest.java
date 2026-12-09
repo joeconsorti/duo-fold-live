@@ -18,12 +18,87 @@ public final class LiveB8ControllerTest {
   Method fallback=LiveB8Controller.class.getDeclaredMethod("nativeFallback",String.class);
   fallback.setAccessible(true);fallback.invoke(c,"test non-brightness readiness failure");
  }
+ // Historical traces use their original explicitly configured 1500 ms hold.
  static void policyStep(LiveB8Controller c,org.duofold.live.HingePausePolicy p,float a)throws Exception{
-  long at=SystemClock.now+25;p.update(true,at,at,a,172,LiveB8Power.panel,2,false,true);c.pause(p.held(),p.sourcePrimary());step(c,a);
+  long at=SystemClock.now+25;p.update(true,at,at,a,172,LiveB8Power.panel,2,false,true,1500);c.pause(p.held(),p.sourcePrimary());step(c,a);
  }
  static void policyRun(LiveB8Controller c,org.duofold.live.HingePausePolicy p,float a,int ms)throws Exception{for(int n=0;n<ms;n+=25)policyStep(c,p,a);}
+ private static void homeBrightnessDuringWake()throws Exception{
+  for(int source:new int[]{1,2}){
+   for(boolean finishDuringWake:new boolean[]{false,true}){
+    stop(fresh());
+    LiveB8Task.home=true;
+    LiveB8Power.panel=source;
+    LiveB8Power.base=LiveB8Power.current=source==1?3:1;
+    LiveB8Power.allowReady=false;
+    LiveB8Controller c=directController();
+    int reads=LiveB8Brightness.homePrepared,permits=LiveB8Brightness.refreshPermits;
+    float angle=source==1?155:12;
+    run(c,angle,150);
+    check(LiveB8Brightness.homePrepared==reads+1,"one Home read during panel wake");
+    check(LiveB8Brightness.refreshPermits==permits&&LiveB8Brightness.begun==0&&LiveB8Power.requests==1,
+      "Home preparation cannot write brightness or switch the primary before both ON");
+    if(finishDuringWake){
+     step(c,source==1?0:175);
+     check(c.sceneSession()==0&&LiveB8Brightness.refreshPermits==permits&&LiveB8Brightness.begun==0,
+       "endpoint during wake revokes the early Home read");
+    }else{
+     LiveB8Power.allowReady=true;
+     step(c,angle);
+     check(LiveB8Brightness.homePrepared==reads+1&&LiveB8Brightness.refreshPermits==permits+1,
+       "both-ON resumes the same Home preparation");
+     LiveB8Brightness.pending=true;run(c,angle,250);
+     check(LiveB8Brightness.begun==0&&LiveB8Power.requests==1,"pending brightness withholds fast Home handoff");
+     LiveB8Brightness.pending=false;
+     run(c,angle,250);
+     check(LiveB8Brightness.begun==1&&LiveB8Power.panel==3-source,"current leg switches after fresh Home readiness");
+    }
+    stop(c);
+   }
+  }
+  stop(fresh());LiveB8Task.home=true;LiveB8Power.allowReady=false;
+  LiveB8Controller slowWake=directController();int before=LiveB8Brightness.homePrepared;
+  run(slowWake,155,2100);
+  check(LiveB8Brightness.homePrepared==before+1&&LiveB8Brightness.begun==0,"late Home wake leaves brightness with Android");
+  LiveB8Power.allowReady=true;run(slowWake,140,500);
+  check(LiveB8Brightness.homePrepared==before+2&&LiveB8Brightness.begun==1&&LiveB8Power.panel==2,
+    "late wake retries once with the normal powered Home preparation");
+  stop(slowWake);
+  // The live-incoming and split-screen variants still start preparation at both-ON.
+  for(boolean workspace:new boolean[]{false,true}){
+   stop(fresh());
+   LiveB8Task.workspace=workspace;LiveB8Task.home=!workspace;LiveB8Power.allowReady=false;
+   LiveB8Controller c=directController();c.liveMode(!workspace,false);
+   int reads=LiveB8Brightness.earlyReads;
+   run(c,155,125);
+   check(LiveB8Brightness.earlyReads==reads,"V2 Home and workspace do not start the screenshot Home read");
+   stop(c);
+  }
+ }
  public static void main(String[] args)throws Exception{
+  org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
+
   root=new File(args[0]);tick=LiveB8Controller.class.getDeclaredMethod("tick");tick.setAccessible(true);
+  earlyScenePreparationRegression();
+  homeBrightnessDuringWake();
+  reversedEndpointRegression();
+  // The configured duration must reach the actual controller, including a
+  // short hold during preparation and a long hold after handoff.
+  for(int duration:new int[]{500,700,1500,5000})for(float heldAngle:new float[]{60,120}){
+   LiveB8Controller previous=fresh();stop(previous);LiveB8Controller tested=directController();
+   org.duofold.live.HingePausePolicy gesture=new org.duofold.live.HingePausePolicy();
+   long first=SystemClock.now+25;
+   for(int elapsed=0;elapsed<duration;elapsed+=25){
+    long at=first+elapsed;gesture.update(true,at,at,heldAngle,172,LiveB8Power.panel,2,false,true,duration);
+    check(!gesture.held(),"configured hold cannot finish early: "+duration);
+    tested.pause(gesture.held(),gesture.sourcePrimary());step(tested,heldAngle);
+   }
+   long at=first+duration;gesture.update(true,at,at,heldAngle,172,LiveB8Power.panel,2,false,true,duration);
+   check(gesture.held(),"configured hold confirmed at boundary: "+duration);
+   tested.pause(true,gesture.sourcePrimary());run(tested,heldAngle,1200);
+   check(tested.paused()&&tested.sceneSession()==0&&LiveB8Power.panel==(heldAngle<90?2:1),"configured hold returns interactive selected panel: "+duration);
+   stop(tested);
+  }
   for(boolean opening:new boolean[]{false,true}){
    LiveB8Controller previous=fresh();stop(previous);LiveB8Controller tested=directController();
    LiveB8Power.panel=opening?2:1;LiveB8Power.base=LiveB8Power.current=opening?1:3;
@@ -846,11 +921,11 @@ public final class LiveB8ControllerTest {
   // endpoint, and cannot hold up a new fold or replay a late correction.
   fresh();LiveB8Power.base=LiveB8Power.current=3;
   LiveB8Power ep=new LiveB8Power();LiveB8Task et=new LiveB8Task(root,"test.app");
-  LiveB8EndpointCheck guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);
+  LiveB8EndpointCheck guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);
   check(guard.tick(()->true).startsWith("OK")&&guard.finished,"healthy endpoint completes in one read");
   check(LiveB8Task.endpointRepairs==0&&LiveB8Power.endpointReleases==0,"healthy endpoint does not write state or layout");
   LiveB8Task.endpointIssue="LAYOUT root=42 old bounds";
-  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);
+  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);
   check(guard.tick(()->true).isEmpty(),"first mismatch is observation only");
   SystemClock.now+=25;guard.tick(()->true);check(LiveB8Task.endpointRepairs==0,"remap receives a short confirmation interval");
   SystemClock.now+=25;check(guard.tick(()->true).startsWith("REPAIR_SUBMITTED"),"persistent mismatch requests one repair");
@@ -859,23 +934,23 @@ public final class LiveB8ControllerTest {
   LiveB8Task.endpointIssue="";SystemClock.now+=50;
   check(guard.tick(()->true).startsWith("REPAIR_VERIFIED")&&guard.finished,"repair requires readback");
   LiveB8Task.endpointIssue="LAYOUT root=42 old bounds";
-  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);
+  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);
   SystemClock.now+=50;check(guard.tick(()->false).startsWith("SKIPPED")&&LiveB8Task.endpointRepairs==1,"new fold or stale input revokes pending repair");
-  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);
+  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);
   LiveB8Task.endpointRecheck=()->LiveB8Power.base=0;SystemClock.now+=50;
   check(guard.tick(()->true).startsWith("SKIPPED")&&LiveB8Task.endpointRepairs==1,"base change during layout recheck prevents mutation");
   LiveB8Task.endpointRecheck=null;LiveB8Power.base=3;LiveB8Power.current=4;
-  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);SystemClock.now+=50;
+  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);SystemClock.now+=50;
   check(guard.tick(()->true).startsWith("REPAIR_SUBMITTED")&&LiveB8Power.endpointReleases==1,"confirmed leftover state releases own client");
-  LiveB8Power.current=99;guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);SystemClock.now+=50;
+  LiveB8Power.current=99;guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);SystemClock.now+=50;
   check(guard.tick(()->true).startsWith("UNRESOLVED")&&LiveB8Power.endpointReleases==1,"unknown state is never overridden");
   LiveB8Power.current=3;LiveB8Power.panel=2;
-  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);SystemClock.now+=50;
+  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);SystemClock.now+=50;
   check(guard.tick(()->true).startsWith("UNRESOLVED")&&LiveB8Power.requests==0,"unresolved physical mapping creates no new state request");
-  LiveB8Power.panel=1;guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);SystemClock.now+=500;
+  LiveB8Power.panel=1;guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);SystemClock.now+=500;
   check(guard.tick(()->true).startsWith("UNRESOLVED")&&guard.finished,"postflight expires after 500 ms");
   et.selectNativePrimary();int repairs=LiveB8Task.endpointRepairs;
-  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now);guard.tick(()->true);
+  guard=new LiveB8EndpointCheck(ep,et,3,"inner",SystemClock.now,-1);guard.tick(()->true);
   SystemClock.now+=100;check(guard.tick(()->true).isEmpty()&&!guard.finished,"native app endpoint observes pending layout without a repair");
   SystemClock.now+=400;check(guard.tick(()->true).startsWith("UNRESOLVED")&&LiveB8Task.endpointRepairs==repairs,"native layout timeout is explicit and makes no task/layout writes");
   c=fresh();stop(c);c=directController();run(c,60,1000);LiveB8Power.base=0;run(c,0,1000);
@@ -923,6 +998,48 @@ public final class LiveB8ControllerTest {
   run(c,0,200);check(c.nativeReadinessOnly(),"old effect age cannot prevent return to native policy at endpoint");
   nativeReady=true;run(c,0,250);check(!c.ownsRoute()&&!c.report().contains("ABORT"),"late endpoint releases on fresh native readiness");stop(c);
   System.out.println("LiveB8ControllerTest: "+checks+" lifecycle/readiness checks passed (fake platform, not handset proof)");
+ }
+ static void reversedEndpointRegression()throws Exception{
+  // alpha.7: closing 167 -> 138 -> 175 kept capturing the faded cover after
+  // the user had reopened. Replay both directions with no destination image.
+  for(int origin:new int[]{1,2}){
+   LiveB8Controller previous=fresh();stop(previous);LiveB8Controller c=directController();
+   LiveB8Power.panel=origin;LiveB8Power.base=LiveB8Power.current=origin==1?3:1;
+   captured=false;nativeReady=false;run(c,origin==1?138:35,500);
+   check(c.directStage().equals("AFTER_PRIMARY")&&LiveB8Power.panel==3-origin,"reversal begins with destination primary but its image still pending");
+   long oldCheck=c.primaryCheck(),session=c.sceneSession();int revision=c.sceneRevision(),requests=LiveB8Power.requests;
+   String oldPhysical=c.primaryCheckPhysical();
+   LiveB8Power.base=origin==1?3:0;LiveB8Power.deferRemap=true;
+   float endpoint=origin==1?175:0;step(c,endpoint);
+   check(c.nativeReadinessOnly()&&c.directStage().equals("CANCEL_RECOVERY")&&c.captureDisplay()==-1,"opposite endpoint immediately abandons obsolete capture");
+   check(c.sceneRevision()>revision&&c.primaryCheck()==0,"opposite endpoint invalidates capture revision and readiness check");
+   check(LiveB8Power.requests==requests&&!c.report().contains("HANDOFF_COMPLETE"),"no obsolete handoff completion or extra concurrent request");
+   c.captured(session,oldPhysical,revision);c.primaryReady(session,oldCheck,oldPhysical,SystemClock.now);
+   nativeReady=true;run(c,endpoint,250);
+   check(c.ownsRoute()&&!LiveB8Scene.last.closed,"old capture/readiness and wrong physical primary cannot release coverage");
+   nativeReady=false;LiveB8Power.panel=origin;LiveB8Task.primaryUnavailable=true;run(c,endpoint,125);
+   check(c.primaryCheck()==0,"native geometry must settle after the endpoint remap");
+   LiveB8Task.primaryUnavailable=false;run(c,endpoint,150);
+   c.primaryReady(session,oldCheck,oldPhysical,SystemClock.now);run(c,endpoint,125);
+   check(c.ownsRoute(),"obsolete check remains rejected after destination geometry is ready");
+   nativeReady=true;run(c,endpoint,200);
+   check(!c.ownsRoute()&&LiveB8Scene.last.closed&&!c.report().contains("ABORT"),"fresh native endpoint readiness releases without another screenshot");
+   check(LiveB8Power.requests==requests&&LiveB8Task.moves==0&&LiveB8Task.focuses==0,"endpoint recovery does not move or focus tasks");stop(c);
+  }
+  // Missing readiness retains the existing bounded fallback, not an infinite
+  // screenshot or an immediate unverified reveal.
+  LiveB8Controller previous=fresh();stop(previous);LiveB8Controller c=directController();
+  captured=nativeReady=false;run(c,138,500);step(c,175);run(c,175,1500);
+  check(c.ownsRoute(),"reversed endpoint still requires native readiness");
+  run(c,175,400);check(!c.ownsRoute()&&c.report().contains("CANCEL_COVERAGE_TIMEOUT"),"unverified reversal remains bounded at 1800ms");stop(c);
+  // Cleanup may need several ticks to release owned power. It must not run
+  // phase-six completion or submit the native reveal again on every tick.
+  previous=fresh();stop(previous);c=directController();run(c,138,650);
+  LiveB8Power.base=0;LiveB8Power.cleanupFailures=6;run(c,0,800);
+  check(!c.ownsRoute(),"asynchronous endpoint cleanup finishes");
+  String report=c.report();
+  check(report.split("NATIVE_COMPLETE primary=",-1).length==2,"native completion logged once despite pending cleanup");
+  check(report.split("NATIVE_REVEAL_SUBMITTED",-1).length==2,"native reveal submitted once despite pending cleanup");stop(c);
  }
  static void nativeTaskHandoffRegression()throws Exception{
   // Both alpha106 failures: Instagram closing at ~162 degrees and Plex
@@ -1054,6 +1171,35 @@ public final class LiveB8ControllerTest {
    if(reason==6){run(c,140,30000);check(c.report().contains("30 second bound"),"brightness gate retains global session bound");}
    check(!c.ownsRoute()&&LiveB8Power.requests==requests,"cancellation, lock, thermal, stale input, disable, lost coverage or session bound terminates blocked fold: "+reason);stop(c);
   }
+ }
+
+ static void earlyScenePreparationRegression()throws Exception{
+  for(int origin:new int[]{1,2}){
+   LiveB8Controller old=fresh();stop(old);
+   LiveB8Power.panel=origin;LiveB8Power.base=LiveB8Power.current=origin==1?3:1;
+   LiveB8Power.allowReady=false;LiveB8Scene.preparationAllowed=false;
+   LiveB8Controller c=directController();int before=LiveB8Scene.starts;
+   float angle=origin==1?164:8;run(c,angle,150);
+   check(c.sceneSession()>0&&LiveB8Scene.starts==before,"unknown physical pair waits without allocating roots");
+   LiveB8Scene.preparationAllowed=true;run(c,angle,100);
+   check(LiveB8Scene.starts==before+1&&c.sceneMapped(),"hidden scene prepares before both panels are ON: "+origin);
+   check(LiveB8Power.requests==1&&!c.report().contains("PRESENTATION_READY both"),"early scene does not bypass power/primary gates");
+   check(c.report().contains("EARLY_SCENE_PREPARED"),"early root timing is recorded");
+   run(c,angle,150);check(LiveB8Scene.starts==before+1,"slow panel wake does not allocate duplicate scenes");
+   LiveB8Power.allowReady=true;run(c,angle,900);
+   check(c.report().contains("HANDOFF_COMPLETE")&&LiveB8Scene.starts==before+1,"existing scene reused once the power and content gates complete");
+   stop(c);check(LiveB8Scene.last.closed,"early resources released after completion");
+  }
+  for(int cancellation=0;cancellation<3;cancellation++){
+   LiveB8Controller old=fresh();stop(old);LiveB8Power.allowReady=false;
+   LiveB8Controller c=directController();run(c,165,150);check(c.sceneMapped(),"early scene exists during delayed wake");
+   int requests=LiveB8Power.requests;
+   if(cancellation==0){android.view.IWindowManager.locked=true;step(c,160);}
+   if(cancellation==1){c.update(false,160,SystemClock.now,172,85);tick.invoke(c);}
+   if(cancellation==2){SystemClock.now+=3000;tick.invoke(c);}
+   check(!c.ownsRoute()&&LiveB8Scene.last.closed&&LiveB8Power.requests==requests,"lock, disable or stale input removes early scene without a destination request");stop(c);
+  }
+  LiveB8Scene.preparationAllowed=true;
  }
 
 }

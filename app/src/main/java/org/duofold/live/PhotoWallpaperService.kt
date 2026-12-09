@@ -21,7 +21,7 @@ class PhotoWallpaperService:WallpaperService(){
   override fun onCreate(holder:SurfaceHolder){
    super.onCreate(holder)
    LiveAngles.add(angles)
-   val source=File(filesDir,"photo.jpg").takeIf{it.exists()}?:WallpaperFiles.photoFile(this@PhotoWallpaperService)
+   val source=File(filesDir,"photo.jpg").takeIf{it.exists()}?:File(filesDir,"chosen-home-background.jpg")
    photo=runCatching{WallpaperPhoto.decode(this@PhotoWallpaperService,android.net.Uri.fromFile(source))}.getOrNull()
    RecoveryLog.add("Photo wallpaper engine created; preview=$isPreview")
   }

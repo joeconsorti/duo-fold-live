@@ -47,7 +47,9 @@ final class EndpointWindowTrace {
         return "App window after remap (sampled readiness, not first-frame/optical timing):\n" + String.join("\n", this.events);
     }
 
-    void start(final int task, final long remap, final long endpoint) {
+    synchronized void cancel() { this.generation++; }
+
+    synchronized void start(final int task, final long remap, final long endpoint) {
         final int epoch = this.generation + 1;
         this.generation = epoch;
         if (task < 0) {

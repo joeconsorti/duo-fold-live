@@ -38,7 +38,7 @@ public final class PanelPhotos implements AutoCloseable {
   boolean isCover=WallpaperCrop.cover(width,height);
   // Cache against physical identity, not D0/D1: those swap during a fold.
   if(d!=null)try{
-   String id=String.valueOf(Display.class.getMethod("getUniqueId").invoke(d));
+   String id=PhotoDisplay.physical(d);
    Boolean known=panels.get(id);
    if(known!=null)isCover=known;
    else if(d.getState()==Display.STATE_ON){Display.Mode m=d.getMode();isCover=WallpaperCrop.cover(m.getPhysicalWidth(),m.getPhysicalHeight());panels.put(id,isCover);}

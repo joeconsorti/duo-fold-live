@@ -1,0 +1,1 @@
+package org.duofold.live.wallpaperlayer;public class WallpaperRestore {public static final WallpaperRestore INSTANCE=new WallpaperRestore();public static boolean custom;public static boolean enabled(android.content.Context c){return custom;}}

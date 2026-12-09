@@ -1,13 +1,56 @@
 package org.duofold.live.experimental.b8;
 import java.io.File;import java.lang.reflect.Field;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.AtomicBoolean;import android.view.SurfaceControl;import android.os.SystemClock;
-final class LiveB8BrightnessRefresh {static int refreshes;static Set<Long> refreshed;long cleared;LiveB8BrightnessRefresh(File d){}void refresh(Set<Long> ids){refreshes++;refreshed=new HashSet<>(ids);cleared=SystemClock.now;}long clearedAt(long id){return cleared;}Set<Long> refreshedPhysical(){return new HashSet<>(Arrays.asList(1L,2L));}void close(){}}
+import java.io.IOException;
+final class LiveB8BrightnessRefresh {static int refreshes;static Set<Long> refreshed;long cleared;LiveB8BrightnessRefresh(File d){}void refresh(Set<Long> ids,java.util.function.BooleanSupplier eligible){if(!eligible.getAsBoolean())throw new IllegalStateException("source revoked");refreshes++;refreshed=new HashSet<>(ids);cleared=SystemClock.now;}long clearedAt(long id){return cleared;}Set<Long> refreshedPhysical(){return new HashSet<>(Arrays.asList(1L,2L));}void close(){}}
 public class LiveB8BrightnessTest {
  static int checks;
  static Object field(Object o,String n)throws Exception{Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);return f.get(o);}
  static void check(boolean b,String m){checks++;if(!b)throw new AssertionError(m);}
  static Map<Long,BrightnessSamples.Sample> sample(long coverAt,float value){Map<Long,BrightnessSamples.Sample> result=new HashMap<>();for(long id:new long[]{1,2}){BrightnessSamples.Sample s=new BrightnessSamples.Sample();s.id=id;s.ms=id==1?SystemClock.now:coverAt;s.value=id==1?.5f:value;s.nits=s.sdr=100;s.ratio=1;result.put(id,s);}return result;}
  static void rejected(LiveB8Brightness h,String why)throws Exception{boolean rejected=false;try{h.requirePrepared();}catch(Exception expected){rejected=true;}check(rejected,why);check(((Map<?,?>)field(h,"prepared")).isEmpty(),"failed preparation publishes no samples");h.close();}
+ private static void homeBrightnessAtPowerReady(File dir,boolean validAtWake,boolean cancel)throws Exception{
+  SystemClock.now=10000;
+  LiveB8BrightnessRefresh.refreshes=0;
+  CountDownLatch waiting=new CountDownLatch(1),resume=new CountDownLatch(1);
+  List<String> phases=Collections.synchronizedList(new ArrayList<>());
+  int writesBefore=SurfaceControl.writes;
+  LiveB8Brightness early=new LiveB8Brightness(dir,(phase,budget)->{
+   phases.add(phase);
+   check(budget>0&&budget<=400,"each Home observation is bounded");
+   if(phase.equals("prepare"))return sample(SystemClock.now,validAtWake?-1f:.56f);
+   if(phase.equals("powered"))return sample(SystemClock.now,validAtWake?.64f:-1f);
+   return sample(SystemClock.now,.46f);
+  },ms->{waiting.countDown();if(!resume.await(1,TimeUnit.SECONDS))throw new AssertionError("both-ON signal missing");});
+  early.prepareEarlyAsync(true);
+  check(waiting.await(1,TimeUnit.SECONDS)&&phases.equals(Arrays.asList("prepare")),"Home reads while second panel wakes");
+  check(early.canContinueAtPowerReady(130)&&!early.canContinueAtPowerReady(2000),"powered fallback takes over at the wake budget");
+  check(early.preparing()&&LiveB8BrightnessRefresh.refreshes==0&&SurfaceControl.writes==writesBefore,
+    "pre-wake samples authorize neither a refresh nor a writer");
+  if(cancel)early.close();else early.allowRefresh();
+  resume.countDown();
+  long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+  while(early.preparing()&&System.nanoTime()<end)Thread.yield();
+  check(!early.preparing(),"early Home observation terminates");
+  if(cancel){
+   rejected(early,"endpoint during wake discards even a valid early pair");
+   check(phases.size()==1&&LiveB8BrightnessRefresh.refreshes==0,"canceled Home read cannot refresh later");
+   return;
+  }
+  early.requirePrepared();
+  Map<Long,BrightnessSamples.Sample> pair=(Map<Long,BrightnessSamples.Sample>)field(early,"prepared");
+  if(validAtWake){
+   check(phases.equals(Arrays.asList("prepare","powered"))&&LiveB8BrightnessRefresh.refreshes==0&&pair.get(2L).value==.64f,
+     "new wake command supplies missing panel without a probe");
+  }else{
+   check(phases.equals(Arrays.asList("prepare","powered","refreshed"))&&LiveB8BrightnessRefresh.refreshes==1&&pair.get(2L).value==.46f,
+     "new OFF vetoes earlier positive and forces post-clear validation");
+  }
+  check(SurfaceControl.writes==writesBefore,"valid samples alone never start a brightness hold");
+  early.close();
+ }
  public static void main(String[] args)throws Exception{
+  org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
+
   LiveB8Brightness hold=new LiveB8Brightness(new File(args[0]));boolean rejected=false;
   try{hold.requirePrepared();}catch(Exception expected){rejected=true;}check(rejected,"missing samples rejected before shielding");
   Map<Long,BrightnessSamples.Sample> samples=(Map<Long,BrightnessSamples.Sample>)field(hold,"prepared");
@@ -15,13 +58,27 @@ public class LiveB8BrightnessTest {
   hold.requirePrepared();hold.begin("hinge");check(SurfaceControl.writes>=2,"first brightness writes accepted without launching logcat");Thread worker=(Thread)field(hold,"worker");
   hold.begin("endpoint");check(worker==field(hold,"worker"),"endpoint extends same writer");hold.close();worker.join(300);check(!worker.isAlive(),"stop terminates bounded writer");
   File root=new File(args[0]);int[] reads={0};LiveB8BrightnessRefresh.refreshes=0;
+  SurfaceControl.duplicatePanel=true;
+  LiveB8Brightness duplicate=new LiveB8Brightness(root,(phase,budget)->sample(SystemClock.now,.5f),ms->{});
+  duplicate.preparePassive();
+  rejected(duplicate,"two entries for the same physical panel cannot prime an exchange");
+  SurfaceControl.duplicatePanel=false;
+  homeBrightnessAtPowerReady(root,true,false);
+  homeBrightnessAtPowerReady(root,false,false);
+  homeBrightnessAtPowerReady(root,false,true);
+  LiveB8Brightness failedRead=new LiveB8Brightness(root,(phase,budget)->{throw new IOException("early stream unavailable");},Thread::sleep);
+  failedRead.prepareEarlyAsync(true);
+  long failureDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+  while(failedRead.preparing()&&System.nanoTime()<failureDeadline)Thread.yield();
+  check(!failedRead.preparing()&&!failedRead.canContinueAtPowerReady(150),"failed early stream permits a fresh powered Home read");
+  failedRead.close();
   // The early pass reads during panel wake, but cannot refresh until the
   // controller permits it. Cleanup during that wait must never start a probe.
   for(boolean cancel:new boolean[]{false,true}){
    LiveB8BrightnessRefresh.refreshes=0;SystemClock.now=10000;
    CountDownLatch waiting=new CountDownLatch(1),resume=new CountDownLatch(1);
    LiveB8Brightness early=new LiveB8Brightness(root,(phase,budget)->phase.equals("prepare")?sample(10000,-1):sample(SystemClock.now,.5f),ms->{waiting.countDown();if(!resume.await(1,TimeUnit.SECONDS))throw new AssertionError("test permission not delivered");SystemClock.now+=ms;});
-   early.prepareEarlyAsync();check(waiting.await(1,TimeUnit.SECONDS),"early read completes before refresh permission");
+   early.prepareEarlyAsync(false);check(waiting.await(1,TimeUnit.SECONDS),"early read completes before refresh permission");
    check(LiveB8BrightnessRefresh.refreshes==0&&early.preparing(),"missing samples cannot trigger an early brightness probe");
    if(cancel)early.close();else early.allowRefresh();resume.countDown();
    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);while(early.preparing()&&System.nanoTime()<until)Thread.yield();
@@ -31,7 +88,7 @@ public class LiveB8BrightnessTest {
   }
   LiveB8BrightnessRefresh.refreshes=0;
   LiveB8Brightness earlyTimeout=new LiveB8Brightness(root,(phase,budget)->sample(10000,-1),ms->SystemClock.now+=ms);
-  earlyTimeout.prepareEarlyAsync();long earlyEnd=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+  earlyTimeout.prepareEarlyAsync(false);long earlyEnd=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
   while(earlyTimeout.preparing()&&System.nanoTime()<earlyEnd)Thread.yield();
   check(!earlyTimeout.preparing()&&LiveB8BrightnessRefresh.refreshes==0,"missing panel readiness expires without a brightness probe");rejected(earlyTimeout,"timed-out early read supplies no samples");
   SystemClock.now=10000;LiveB8BrightnessRefresh.refreshes=0;
@@ -149,6 +206,34 @@ public class LiveB8BrightnessTest {
   rejected=false;try{hold.beginAppHandoff("local:1");}catch(java.io.IOException expected){rejected=true;}
   check(rejected&&field(hold,"worker")==null,"both first writes still required to arm handoff");
   hold.close();SurfaceControl.accept=id->true;
+  hold=new LiveB8Brightness(root,(phase,budget)->sample(SystemClock.now,.5f),ms->SystemClock.now+=ms);hold.prepare();
+  hold.beginLiveSwitch("local:2");worker=(Thread)field(hold,"worker");
+  check(hold.holdingPair("local:2")&&!hold.holdingPair("local:1"),"V2 authorization requires the live writer for the actual source");
+  CountDownLatch peerRejected=new CountDownLatch(1);
+  SurfaceControl.accept=id->{if(id!=1)return true;peerRejected.countDown();return false;};
+  check(peerRejected.await(1,TimeUnit.SECONDS)&&!hold.holdingPair("local:2"),"losing the peer brightness write withdraws swap permission");
+  CountDownLatch peerRestored=new CountDownLatch(1);
+  SurfaceControl.accept=id->{if(id==1)peerRestored.countDown();return true;};
+  check(peerRestored.await(1,TimeUnit.SECONDS)&&hold.holdingPair("local:2"),"the same writer can recover both validated panel values");
+  SurfaceControl.accept=id->true;
+  List<Long> reversal=new ArrayList<>();final Thread caller=Thread.currentThread();
+  SurfaceControl.onWrite=id->{if(Thread.currentThread()==caller)reversal.add(id);};
+  hold.beginLiveSwitch("local:1");
+  check(reversal.equals(Arrays.asList(1L,2L))&&worker==field(hold,"worker"),"live reversal primes the new outgoing panel followed by its peer on the same writer");
+  long tailStart=SystemClock.now;
+  check(hold.retainPanelTail("local:1","LIVE_V2_ENDPOINT",1000),"live tail can follow the confirmed inner physical panel");
+  check((Long)field(hold,"holdUntil")==Math.min(tailStart+1000,(Long)field(hold,"holdStart")+4000),
+      "the active writer covers a 469 ms native resize and remains within its original lifetime cap");
+  check(!hold.holdingPair("local:1"),"a single-panel endpoint writer cannot authorize a paired remap");
+  hold.close();worker.join(500);SurfaceControl.onWrite=null;
+  // Revoking the V2 scope during one real physical call must also protect the peer.
+  hold=new LiveB8Brightness(root,(phase,budget)->sample(SystemClock.now,.5f),ms->SystemClock.now+=ms);hold.prepare();
+  AtomicBoolean movingV2=new AtomicBoolean(true);
+  hold.allowPhysicalWrites(id->movingV2.get());
+  SurfaceControl.panels.clear();SurfaceControl.onWrite=id->movingV2.set(false);
+  rejected=false;try{hold.beginLiveSwitch("local:1");}catch(java.io.IOException expected){rejected=true;}
+  check(rejected&&SurfaceControl.panels.equals(Arrays.asList(1L))&&field(hold,"worker")==null,"revoked V2 leg cannot prime the peer or launch a writer");
+  hold.close();SurfaceControl.onWrite=null;
   // Teardown must serialize with an in-flight Binder call, not just set a flag
   // between the worker's check and its write.
   hold=new LiveB8Brightness(root,(phase,budget)->sample(SystemClock.now,.5f),ms->SystemClock.now+=ms);hold.prepare();

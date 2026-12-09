@@ -43,7 +43,7 @@ public class LiveB8BrightnessRefreshTest {
   }
  }
  static LiveB8BrightnessRefresh create(File dir,Display d,LiveB8BrightnessRefresh.Pause pause){
-  PowerExperiment.display=d;
+  FrameworkServices.display=d;
   return new LiveB8BrightnessRefresh(dir,pause,(marker,transaction)->{
    check(transaction==42&&marker.isFile(),"watchdog uses discovered transaction and existing journal");
    d.marker=marker;d.watchdogReady=true;
@@ -52,6 +52,8 @@ public class LiveB8BrightnessRefreshTest {
  interface Action {void run()throws Exception;}
  static void fails(Action a,String why)throws Exception{boolean failed=false;try{a.run();}catch(Exception expected){failed=true;}check(failed,why);}
  public static void main(String[] args)throws Exception{
+  org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
+
   File dir=new File(args[0]);dir.mkdirs();
   for(boolean opening:new boolean[]{true,false})for(int missingPanel:new int[]{0,1,2}){
    SystemClock.now=10000;Display d=new Display(opening);
@@ -67,8 +69,20 @@ public class LiveB8BrightnessRefreshTest {
    }
    check(d.commands.get(opening?2L:1L).value==.4f&&d.commands.get(opening?1L:2L).value==.3f,"primary and follower keep independent calibrated command values");
    check(!d.marker.exists()&&d.markersPresent,"successful clear removes journal only after policy request");
-   check(SystemClock.now==10430,"pair refresh retains bounded 180ms probe and 250ms settle");
+   check(SystemClock.now==10180,"restoration observation can start immediately after the 180ms probe is cleared");
    refresh.close();check(d.calls.size()==2,"cleanup after successful refresh cannot re-probe");
+  }
+  for(boolean opening:new boolean[]{true,false}){
+   Display changed=new Display(opening);
+   // Lose the source posture after journaling, immediately before the temporary write.
+   boolean[] sourceCurrent={true};
+   LiveB8BrightnessRefresh guarded=new LiveB8BrightnessRefresh(dir,ms->{},(marker,transaction)->{
+    changed.marker=marker;sourceCurrent[0]=false;
+   });
+   FrameworkServices.display=changed;
+   fails(()->guarded.refresh(Collections.singleton(1L),()->sourceCurrent[0]),"lost source ownership vetoes temporary refresh");
+   check(changed.calls.isEmpty()&&!changed.marker.exists()&&guarded.refreshedPhysical().isEmpty(),
+       "revoked startup removes its marker without touching the new logical primary");
   }
   // Demonstrate the former failure: changing D1 yields no hardware commands.
   Display old=new Display(true);old.marker=File.createTempFile("refresh-test-",".pending",dir);old.watchdogReady=true;

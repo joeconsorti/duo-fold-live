@@ -12,21 +12,23 @@ import java.nio.file.StandardCopyOption;
 /** Android-managed process: window sessions have a real process record. */
 public class PhotoInstrumentation extends Instrumentation {
  public static volatile boolean running;
- LayerHost host; UnlockTrace unlockTrace; UiAutomation automation; BroadcastReceiver screenEvents;
+ LayerHost host; UiAutomation automation; BroadcastReceiver screenEvents;
  final java.util.ArrayDeque<String> transitionHistory=new java.util.ArrayDeque<>();
  final java.util.ArrayDeque<String> windowSnapshots=new java.util.ArrayDeque<>();
  final java.util.concurrent.ExecutorService traceWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
  volatile boolean captureBusy;long lastCapture;long reportNumber;
  synchronized void transition(String text){
+  if(!org.duofold.live.DiagnosticWindow.active())return;
   String event=SystemClock.elapsedRealtime()+" "+text;
-  if(unlockTrace!=null)unlockTrace.event(text);
+  org.duofold.live.FlashCapture.wallpaperEvent(text);
   if(transitionHistory.size()>=80)transitionHistory.removeFirst();transitionHistory.addLast(event);
-  if(text.contains("SCREEN_OFF")||UnlockTrace.capturing())return;
+  if(text.contains("SCREEN_OFF")||org.duofold.live.FlashCapture.recordingUnlock())return;
   boolean wakeTest=WakePreparationTest.enabled(getTargetContext());
   if(wakeTest&&!(text.startsWith("Screen event")||text.contains("submittedWhileLocked=true")||text.contains("atomic Home handoff")||text.contains("bounded Home readiness timeout")))return;
   if(traceWorker.isShutdown()||automation==null||captureBusy||SystemClock.elapsedRealtime()-lastCapture<150)return;
   captureBusy=true;lastCapture=SystemClock.elapsedRealtime();
   traceWorker.execute(()->{String snapshot;try{
+   if(!org.duofold.live.DiagnosticWindow.active()){captureBusy=false;return;}
    ParcelFileDescriptor fd=automation.executeShellCommand("dumpsys -t 2 window windows");
    try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(fd)){snapshot=WindowTraceFilter.read(new InputStreamReader(in,StandardCharsets.UTF_8),wakeTest);}
   }catch(Throwable e){snapshot="Window snapshot failed: "+e;}
@@ -50,7 +52,6 @@ public class PhotoInstrumentation extends Instrumentation {
    automation=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
    if(automation==null)throw new IllegalStateException("UiAutomation unavailable");
    automation.adoptShellPermissionIdentity("android.permission.INTERNAL_SYSTEM_WINDOW","android.permission.MANAGE_ACTIVITY_TASKS","android.permission.ACCESS_SURFACE_FLINGER");
-   unlockTrace=new UnlockTrace(getTargetContext(),automation);
    publish("Registered photo host started; shell window permission adopted");
    screenEvents=new BroadcastReceiver(){public void onReceive(Context c,Intent intent){if(host!=null)host.screenEvent(intent.getAction());else transition("Screen event "+intent.getAction());}};
    IntentFilter filter=new IntentFilter();filter.addAction(Intent.ACTION_SCREEN_ON);filter.addAction(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_USER_PRESENT);
@@ -83,14 +84,21 @@ public class PhotoInstrumentation extends Instrumentation {
        host.main.post(()->{if(host.homePhoto!=null)host.homePhoto.windowChanged();});
       }
      });
-     host.homePhoto.album=host.album;host.homePhoto.requestRefresh();
+     host.homePhoto.album=host.album;host.homePhoto.secondaryParked=host.secondaryParked;host.homePhoto.start();
     }catch(Throwable e){host.trace("Home transition photo unavailable; existing wallpaper retained: "+LayerHost.reason(e));}
    });
    File photo=new File(getTargetContext().getFilesDir(),"photo.jpg");
    long photoVersion=photo.lastModified(),nextReport=0;String albumVersion=PanelPhotos.version(getTargetContext());
+   String previousState=null;
    while(true){
-    if(!host.running || SystemClock.elapsedRealtime()>=nextReport){
-     runOnMainSync(()->lastReport=host.report());publish(lastReport);nextReport=SystemClock.elapsedRealtime()+3000;
+    String state=host.state;
+    if(!java.util.Objects.equals(previousState,state)){
+     previousState=state;
+     publish(state);
+    }
+    if(org.duofold.live.FlashCapture.recordingUnlock() && SystemClock.elapsedRealtime()>=nextReport){
+     runOnMainSync(()->org.duofold.live.FlashCapture.wallpaperSnapshot(host.report()+traceReport()));
+     nextReport=SystemClock.elapsedRealtime()+3000;
     }
     if(!host.running)break;
     long changed=photo.lastModified();
@@ -105,13 +113,12 @@ public class PhotoInstrumentation extends Instrumentation {
      runOnMainSync(()->host.stop("Custom wallpaper disabled; original wallpaper unchanged"));
      continue;
     }
-    HomePhotoLayer homeLayer=host.homePhoto;if(homeLayer!=null)homeLayer.requestRefresh();
+    HomePhotoLayer homeLayer=host.homePhoto;if(homeLayer!=null)host.main.post(homeLayer::heartbeat);
     Thread.sleep(500);
    }
   }catch(Throwable e){StringWriter trace=new StringWriter();e.printStackTrace(new PrintWriter(trace));publish("Duo Wallpaper Layer 0.13\nRegistered host failed:\n"+trace);}
   finally{
    if(automation!=null)try{automation.setOnAccessibilityEventListener(null);}catch(Exception ignored){}
-   if(unlockTrace!=null)unlockTrace.close();
    traceWorker.shutdown();
    if(screenEvents!=null)try{getTargetContext().unregisterReceiver(screenEvents);}catch(Exception ignored){}
    try {if(host!=null)runOnMainSync(()->host.stop("Registered host finished; layer removed"));}catch(Throwable ignored){}
@@ -120,7 +127,7 @@ public class PhotoInstrumentation extends Instrumentation {
   }
  }
  void publish(String report){
-  report="Report sequence: "+(++reportNumber)+"; captured elapsed ms: "+SystemClock.elapsedRealtime()+"\n"+report+"\nUnlock capture: "+UnlockTrace.status()+traceReport();
+  report="Report sequence: "+(++reportNumber)+"; captured elapsed ms: "+SystemClock.elapsedRealtime()+"\n"+report;
   lastReport=report;
   // Persistent app-private report survives instrumentation finishing and process restarts.
   try {

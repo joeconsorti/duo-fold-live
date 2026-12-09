@@ -1,1 +1,1 @@
-package android.os; public final class Process { public static int myUid(){return 2000;} }
+package android.os; public final class Process { public static int myUid(){return 2000;}public static int myPid(){return 2000;}public static void killProcess(int pid){throw new AssertionError("Unexpected test process termination "+pid);} }

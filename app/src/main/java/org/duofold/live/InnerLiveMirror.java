@@ -2,7 +2,7 @@ package org.duofold.live;
 import android.os.*;
 import android.graphics.Rect;
 import android.view.SurfaceControl;
-/** Live inner-to-cover compositor mirror; no bitmap capture, saved screenshots or protected-content overrides. */
+/** Projects the current logical primary into an owned secondary surface. */
 final class InnerLiveMirror {
  private SurfaceControl mirror;private int owner;
  String status="Cover live mirror idle";
@@ -10,8 +10,8 @@ final class InnerLiveMirror {
   IBinder b=(IBinder)Class.forName("android.os.ServiceManager").getMethod("getService",String.class).invoke(null,name);
   return Class.forName(stub).getMethod("asInterface",IBinder.class).invoke(null,b);
  }
- Bundle attach(int id,SurfaceControl parent,int width,int height,boolean allowed){
-  long identity=Binder.clearCallingIdentity();Bundle result=new Bundle();
+ synchronized Bundle attach(int id,SurfaceControl parent,int width,int height,boolean allowed){
+  long identity=Binder.clearCallingIdentity();Bundle result=new Bundle();SurfaceControl candidate=null;
   try{
    close();
    if(!allowed||parent==null||!parent.isValid())throw new IllegalStateException("Cover mirror not currently eligible");
@@ -22,29 +22,35 @@ final class InnerLiveMirror {
    int sw=source.getClass().getField("logicalWidth").getInt(source),sh=source.getClass().getField("logicalHeight").getInt(source);
    int dw=dest.getClass().getField("logicalWidth").getInt(dest),dh=dest.getClass().getField("logicalHeight").getInt(dest);
    if(java.util.Objects.equals(source.getClass().getField("uniqueId").get(source),dest.getClass().getField("uniqueId").get(dest)))throw new IllegalStateException("Refusing same-panel feedback mirror");
+   boolean sourceInner=Math.min(sw,sh)/(float)Math.max(sw,sh)>.7f;
+   boolean destInner=Math.min(dw,dh)/(float)Math.max(dw,dh)>.7f;
+   if(sourceInner||!destInner)throw new IllegalStateException("Cover-to-inner preview only");
    Object wm=service("window","android.view.IWindowManager$Stub");
-   mirror=SurfaceControl.class.getConstructor().newInstance();
-   boolean accepted=(boolean)Class.forName("android.view.IWindowManager").getMethod("mirrorDisplay",int.class,SurfaceControl.class).invoke(wm,0,mirror);
-   if(!accepted||!mirror.isValid())throw new IllegalStateException("WindowManager refused live mirror");
-   if(Math.min(sw,sh)/(float)Math.max(sw,sh)>.7f || Math.min(dw,dh)/(float)Math.max(dw,dh)<=.7f)throw new IllegalStateException("Cover-to-inner preview only");
+   candidate=SurfaceControl.class.getConstructor().newInstance();
+   boolean accepted=(boolean)Class.forName("android.view.IWindowManager").getMethod("mirrorDisplay",int.class,SurfaceControl.class).invoke(wm,0,candidate);
+   if(!accepted||!candidate.isValid())throw new IllegalStateException("WindowManager refused live mirror");
    int sr=source.getClass().getField("rotation").getInt(source),dr=dest.getClass().getField("rotation").getInt(dest);
-   boolean landscape=sw>sh;
-   float[] legacy=landscape?null:LiveMirrorLayout.fit(sw,sh,width,height);
-   float[] matrix=landscape?LandscapePreviewLayout.transform(sw,sh,sr,width,height,dr,false):new float[]{legacy[0],0,0,legacy[0],legacy[1],legacy[2]};
+   float[] matrix;
+   if(sw>sh)matrix=LiveMirrorLayout.coverOnInner(sw,sh,sr,width,height,dr,false);
+   else{
+    float[] fit=LiveMirrorLayout.fit(sw,sh,width,height);
+    matrix=new float[]{fit[0],0,0,fit[0],fit[1],fit[2]};
+   }
    java.util.concurrent.CountDownLatch committed=new java.util.concurrent.CountDownLatch(1);
    try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()){
-    SurfaceControl.Transaction.class.getMethod("setMatrix",SurfaceControl.class,float.class,float.class,float.class,float.class).invoke(t,mirror,matrix[0],matrix[1],matrix[2],matrix[3]);
+    SurfaceControl.Transaction.class.getMethod("setMatrix",SurfaceControl.class,float.class,float.class,float.class,float.class).invoke(t,candidate,matrix[0],matrix[1],matrix[2],matrix[3]);
     t.addTransactionCommittedListener(Runnable::run,committed::countDown);
-    t.reparent(mirror,parent).setLayer(mirror,1).setCrop(mirror,new Rect(0,0,sw,sh)).setPosition(mirror,matrix[4],matrix[5]).setVisibility(mirror,true).apply();
+    t.reparent(candidate,parent).setLayer(candidate,1).setCrop(candidate,new Rect(0,0,sw,sh)).setPosition(candidate,matrix[4],matrix[5]).setVisibility(candidate,true).apply();
    }
+   mirror=candidate;candidate=null;owner=id;
    if(!committed.await(250,java.util.concurrent.TimeUnit.MILLISECONDS))throw new IllegalStateException("Right preview commit not yet confirmed; retrying");
-   owner=id;status="Live cover → inner preview; source="+sw+"x"+sh+" r="+sr+" destination="+width+"x"+height+" r="+dr+" matrix="+java.util.Arrays.toString(matrix);result.putBoolean("ok",true);
+   status="Live cover → inner preview committed"+"; source="+sw+"x"+sh+" r="+sr+" destination="+width+"x"+height+" r="+dr+" matrix="+java.util.Arrays.toString(matrix);result.putBoolean("ok",true);
   }catch(Exception e){close();Throwable cause=e;while(cause.getCause()!=null)cause=cause.getCause();status="Cover mirror unavailable: "+cause.getClass().getSimpleName()+": "+cause.getMessage();}
-  finally{if(parent!=null)parent.release();Binder.restoreCallingIdentity(identity);}
+  finally{if(candidate!=null)candidate.release();if(parent!=null)parent.release();Binder.restoreCallingIdentity(identity);}
   result.putString("status",status);return result;
  }
- void detach(int id){if(owner==id)close();}
- void close(){
+ synchronized void detach(int id){if(owner==id)close();}
+ synchronized void close(){
   if(mirror!=null){try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()){t.setVisibility(mirror,false).reparent(mirror,null).apply();}catch(Exception ignored){}mirror.release();mirror=null;status="Cover live mirror released";}
   owner=0;
  }

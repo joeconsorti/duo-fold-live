@@ -27,7 +27,13 @@ final class AppCaptureBands {
  }
  boolean fadedFromOpaque(boolean expectOpaque){
   if(!expectOpaque)return false;
-  for(int i=0;i<3;i++)if(alpha[i]>=192*count[i])return false;
+  // The old 192/255 cutoff retained Android's partially faded app pixels for
+  // the whole fold. Separate system-bar captures could already be fully opaque,
+  // leaving just the app interior dark until native coverage was removed.
+  // Wait for a settled content band (one alpha step of rounding is allowed).
+  // An opaque band still permits transparent letterbox regions elsewhere;
+  // RGB darkness never determines whether a capture has finished fading.
+  for(int i=0;i<3;i++)if(alpha[i]>=254*count[i])return false;
   return true;
  }
  String report(){

@@ -1,0 +1,1 @@
+package org.duofold.live;public class B8PanelGeometry {public static final B8PanelGeometry INSTANCE=new B8PanelGeometry();public android.graphics.Point size(android.view.Display d){return new android.graphics.Point(d.width,d.height);}}

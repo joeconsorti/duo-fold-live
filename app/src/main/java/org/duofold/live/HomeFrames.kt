@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 internal object HomeFrames {
  private val worker=Executors.newSingleThreadExecutor()
  private val validationWorker=Executors.newSingleThreadExecutor()
- private val main=Handler(Looper.getMainLooper())
+ private val main=Handler.createAsync(Looper.getMainLooper())
  private val pacing=HomeCapturePacing() // worker-only; no cooldown for a rejected preflight
  private var busy=false
  var status="Home window capture: idle";private set

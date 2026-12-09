@@ -11,14 +11,25 @@ public final class FoldDiagnostics {
  private static long began=SystemClock.elapsedRealtime(),nextSample,nextHealth,lastHealth,lastCpu;
  private static String previousTrace="",previousState="",previousPause="",previousRotation="",previousRotationStatus="";
  private static volatile String scene="session=0 stage=IDLE";
- private static boolean initialized;
+ private static Context app;
+ private static Handler main;
+ private static ClosureDiagnostics closure;
+ private static final Runnable stopCapture=()->endCapture(DiagnosticWindow.deadline());
  private static volatile PersistentFoldJournal journal;
  private static long persistentInputAt,persistentHealthAt;
  private static String previousRecovery="";
  private static final String[] mappings={"",""};
- public static void init(Context c){
-  if(initialized)return;initialized=true;
-  Context app=c.getApplicationContext();
+ public static void init(Context c){app=c.getApplicationContext();}
+ // Called on the main thread only, from an explicit recording action.
+ public static void startCapture(Context c,long until){
+  if(app==null)init(c);
+  if(main==null)main=new Handler(Looper.getMainLooper());
+  DiagnosticWindow.setDeadline(until);
+  main.removeCallbacks(stopCapture);
+  main.postDelayed(stopCapture,Math.max(0,until-SystemClock.elapsedRealtime()));
+  if(closure==null)closure=new ClosureDiagnostics(app,main);
+  if(journal!=null)return;
+  RecoveryLog.init(app);
   long wall=System.currentTimeMillis();int pid=android.os.Process.myPid();
   journal=new PersistentFoldJournal(new File(app.getFilesDir(),"fold-restart-history"),wall+"-"+pid+"-"+began,()->{
    String boot;
@@ -27,9 +38,14 @@ public final class FoldDiagnostics {
    return "build="+BuildConfig.VERSION_NAME+" pid="+pid+" wallMs="+wall+" processStartElapsedMs="+began+" bootId="+boot+" bootCount="+count+"\nSame boot identity across processes does not imply a kernel reboot. Software metadata, not visible pixels.\nTimeline columns: wallMs observedElapsedMs receivedElapsedMs kind details";
   });
   event("PROCESS","build="+BuildConfig.VERSION_NAME+" pid="+android.os.Process.myPid()+" wallMs="+System.currentTimeMillis());
-  c.registerReceiver(new BroadcastReceiver(){public void onReceive(Context c,Intent i){event("BATTERY","batteryTenthsC="+i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,-1)+" plugged="+i.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1)+"; battery sensor only");}},new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
  }
- public static void event(String kind,String detail){long now=SystemClock.elapsedRealtime();add(now,now,kind,scene+" "+detail);}
+ public static void endCapture(long until){
+  if(until==0 || until!=DiagnosticWindow.deadline())return;
+  DiagnosticWindow.setDeadline(0);
+  main.removeCallbacks(stopCapture);
+  if(closure!=null){closure.close();closure=null;}
+ }
+ public static void event(String kind,String detail){if(!DiagnosticWindow.active())return;long now=SystemClock.elapsedRealtime();add(now,now,kind,scene+" "+detail);}
  private static void add(long observed,long received,String kind,String detail){
   timeline.add(observed,received,kind,detail);
   PersistentFoldJournal j=journal;if(j==null)return;
@@ -41,6 +57,7 @@ public final class FoldDiagnostics {
  }
  public static String scene(){return scene;}
  public static void reader(Bundle b,boolean interactive,boolean locked,int thermal,long roundTrip){
+  if(!DiagnosticWindow.active())return;
   long now=SystemClock.elapsedRealtime();Bundle s=b.getBundle("b8Presentation");
   String value="session="+(s==null?0:s.getLong("session"))+" stage="+(s==null?"IDLE":s.getString("directStage","").isEmpty()?"MOVING/PREPARING":s.getString("directStage"))+" task="+(s==null?-1:s.getInt("task",-1))+" home="+(s!=null&&s.getBoolean("home"))+" check="+(s==null?0:s.getLong("primaryCheck"))+" revision="+(s==null?0:s.getInt("revision"));
   if(!value.equals(scene)){scene=value;event("SCENE","mapped="+(s!=null&&s.getBoolean("sceneMapped"))+" capturePhysical="+(s==null?"":s.getString("capturePhysical")));}

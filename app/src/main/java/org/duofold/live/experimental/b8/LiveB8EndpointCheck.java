@@ -9,13 +9,15 @@ final class LiveB8EndpointCheck {
     private final LiveB8Task task;
     final int base;
     private final String physical;
+    private final int rotation;
     private final long deadline;
     private long next, observedAt;
     private String previous = "";
     private boolean repaired;
     boolean finished;
 
-    LiveB8EndpointCheck(LiveB8Power power, LiveB8Task task, int base, String physical, long now) {
+    LiveB8EndpointCheck(LiveB8Power power, LiveB8Task task, int base, String physical, long now, int rotation) {
+        this.rotation = rotation;
         this.power = power;
         this.task = task;
         this.base = base;
@@ -59,6 +61,10 @@ final class LiveB8EndpointCheck {
         if (LiveB8Power.number(display, "state") != 2
                 || LiveB8Power.number(display, "committedState") != 2) {
             previous = "primary power settling";
+            return "";
+        }
+        if (rotation >= 0 && LiveB8Power.number(display, "rotation") != rotation) {
+            previous = "native orientation settling";
             return "";
         }
         String issue = current != base ? "STATE " + current

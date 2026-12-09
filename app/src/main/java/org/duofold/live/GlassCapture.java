@@ -4,16 +4,20 @@ import android.graphics.*;
 import android.hardware.HardwareBuffer;
 import android.view.SurfaceControl;
 import java.io.*;
+import org.duofold.live.experimental.b8.FrameworkServices;
 /** Shell-side display capture with exclusions and selected-task guards. Never requests secure/protected capture. */
 final class GlassCapture extends Binder {
  static final String TOKEN="org.duofold.live.capture.GlassCapture";
+ static final int HANDOFF_PRIMARY=19;
+ private final ShellPanelIdentity panels;
  private final int owner;private volatile boolean closed;private DisplayCaptureApi captureApi;
  private final Object settingsLock=new Object();
  private synchronized DisplayCaptureApi captureApi(Class<?> wa)throws Exception{
   if(captureApi==null)captureApi=DisplayCaptureApi.resolve(Class::forName,wa,Rect.class,SurfaceControl[].class);
   return captureApi;
  }
- GlassCapture(int uid){owner=uid;}
+ GlassCapture(int uid){this(uid,null);}
+ GlassCapture(int uid,ShellPanelIdentity panels){owner=uid;this.panels=panels;}
  synchronized void close(){closed=true;}
  private static boolean matchesCommittedPrimary(Object info,String physical,int width,int height,int rotation) throws ReflectiveOperationException {
   if (info==null) return false;
@@ -23,19 +27,21 @@ final class GlassCapture extends Binder {
    && type.getField("logicalWidth").getInt(info)==width && type.getField("logicalHeight").getInt(info)==height
    && type.getField("rotation").getInt(info)==rotation;
  }
- private Object service(String name,String stub)throws Exception{
-  IBinder b=(IBinder)Class.forName("android.os.ServiceManager").getMethod("getService",String.class).invoke(null,name);
-  return Class.forName(stub).getMethod("asInterface",IBinder.class).invoke(null,b);
- }
  protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
   data.enforceInterface(TOKEN);if(Binder.getCallingUid()!=owner)throw new SecurityException("Wrong caller");
   if(closed)throw new IllegalStateException("Reader stopped");
+  boolean handoffPrimary=code==HANDOFF_PRIMARY;
+  if(handoffPrimary)code=1;
   long identity=Binder.clearCallingIdentity();Bundle result=new Bundle();
-  SurfaceControl[] excluded=new SurfaceControl[0];HardwareBuffer buffer=null;Bitmap ownedHomeBitmap=null;ParcelFileDescriptor evidenceArchive=null;
+  SurfaceControl[] excluded=new SurfaceControl[0];HardwareBuffer buffer=null;Bitmap ownedBitmap=null,replyBitmap=null;ParcelFileDescriptor evidenceArchive=null;
   boolean critical=code!=15&&code!=16&&code!=17&&code!=2;
   if(critical)WindowWorkPriority.INSTANCE.enterCritical();
   try{
-   if(code==17){
+   if(code==18){
+    org.duofold.live.experimental.b8.OutgoingCaptureSource source=org.duofold.live.experimental.b8.OutgoingCaptureSource.read();
+    result.putInt("task",source.task);result.putBoolean("home",source.home);result.putBoolean("workspace",source.workspace);
+    result.putIntArray("workspaceTasks",source.tasks);result.putString("sourceKey",source.key);result.putBoolean("ok",true);
+   }else if(code==17){
     File archive=File.createTempFile("duo-shell-evidence-",".zip",new File("/data/local/tmp"));
     try{
      android.system.Os.chmod(archive.getPath(),0600);
@@ -69,9 +75,9 @@ final class GlassCapture extends Binder {
     int task=data.readInt();String physical=data.readString();int expectedWidth=data.readInt(),expectedHeight=data.readInt();
     int[] workspace=code==12?data.createIntArray():null;
     MultiWindowTasks.Snapshot workspaceBefore=code==12?MultiWindowTasks.requireTasks(workspace):null;
-    Object wm=service("window","android.view.IWindowManager$Stub");
+    Object wm=FrameworkServices.service("window","android.view.IWindowManager");
     if((boolean)Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(wm))throw new IllegalStateException("Locked");
-    Object dm=service("display","android.hardware.display.IDisplayManager$Stub");
+    Object dm=FrameworkServices.service("display","android.hardware.display.IDisplayManager");
     Object info=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,0);
     if(info==null||!java.util.Objects.equals(physical,String.valueOf(info.getClass().getField("uniqueId").get(info)))||info.getClass().getField("state").getInt(info)!=2)throw new IllegalStateException("Incoming panel not ON on D0");
     int width=info.getClass().getField("logicalWidth").getInt(info),height=info.getClass().getField("logicalHeight").getInt(info);
@@ -89,22 +95,33 @@ final class GlassCapture extends Binder {
     AppCaptureIdentity appIdentity=null;
     HomeWallpaperIdentity wallpaperIdentity=null;
     String homeIdentity=code==9?HomeCaptureIdentity.focused(false):null;
-    int n=data.readInt();if(n<(code==6?0:1)||n>((code==5||code==6||code==9||code==11)?64:8))throw new IllegalArgumentException("No valid overlay exclusion surfaces");
+    int n=data.readInt();if(n<(code==6?0:1)||n>((code==1||code==5||code==6||code==9||code==11)?64:8))throw new IllegalArgumentException("No valid overlay exclusion surfaces");
     excluded=new SurfaceControl[n];for(int i=0;i<n;i++)excluded[i]=data.readTypedObject(SurfaceControl.CREATOR);
     int displayId=(code==1||code==5||code==6||code==9||code==11)&&data.dataAvail()>=4?data.readInt():0;
+    int destination=handoffPrimary?data.readInt():-1;
+    if(handoffPrimary&&(displayId!=0||panels==null||(destination!=0&&destination!=1)))
+     throw new IllegalArgumentException("Expected native handoff on D0");
+    String livePhysical=code==1&&data.dataAvail()>0?data.readString():null;
+    int liveSide=code==1&&data.dataAvail()>=4?Math.max(128,Math.min(640,data.readInt())):640;
+    boolean outgoingNative=livePhysical!=null&&data.dataAvail()>=4&&data.readInt()!=0;
+    boolean latchAtShutter=outgoingNative&&data.dataAvail()>=4&&data.readInt()!=0;
+    String outgoingTask=outgoingNative?org.duofold.live.experimental.b8.OutgoingCaptureSource.currentKey():null;
     int exactTask=(code==5||code==6||code==9||code==11)?data.readInt():-1;
     String expectedPhysical=(code==5||code==6||code==9||code==11)?data.readString():null;
     boolean expectOpaque=code==5&&data.dataAvail()>=4&&data.readInt()!=0;
     int appRasterPercent=code==5&&data.dataAvail()>=4?data.readInt():0;
     HomeContentPolicy.Sample homeReference=code==9&&data.readInt()!=0?new HomeContentPolicy.Sample(data.readInt(),data.readInt(),data.readInt()):null;
     int[] workspace=code==11?data.createIntArray():null;
+    String prefetchKey=(code==5||code==9||code==11)&&data.dataAvail()>0?data.readString():"";
+    if(prefetchKey!=null&&!prefetchKey.isEmpty()&&!prefetchKey.equals(org.duofold.live.experimental.b8.OutgoingCaptureSource.currentKey()))throw new IllegalStateException("Prefetch source changed before capture");
     MultiWindowTasks.Snapshot workspaceBefore=null;
     if(code==11){if(displayId!=0)throw new IllegalStateException("Workspace capture stays on native primary");workspaceBefore=MultiWindowTasks.requireTasks(workspace);}
     if(displayId<0||displayId>1)throw new IllegalArgumentException("Unsupported capture display");
     for(SurfaceControl sc:excluded)if(sc==null||!sc.isValid())throw new IllegalStateException("Overlay surface changed");
-    Object wm=service("window","android.view.IWindowManager$Stub");Class<?> wa=Class.forName("android.view.IWindowManager");
+    Object wm=FrameworkServices.service("window","android.view.IWindowManager");Class<?> wa=Class.forName("android.view.IWindowManager");
     if((boolean)wa.getMethod("isKeyguardLocked").invoke(wm))throw new IllegalStateException("Locked — capture paused");
-    Object dm=service("display","android.hardware.display.IDisplayManager$Stub");Object info=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,displayId);
+    Object dm=FrameworkServices.service("display","android.hardware.display.IDisplayManager");Object info=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,displayId);
+    if(livePhysical!=null&&(displayId!=0||info==null||!livePhysical.equals(String.valueOf(info.getClass().getField("uniqueId").get(info)))))throw new IllegalStateException("Live incoming physical primary changed");
     if(code==5||code==6||code==9||code==11){
      if(exactTask<0||!java.util.Objects.equals(expectedPhysical,String.valueOf(info.getClass().getField("uniqueId").get(info))))throw new IllegalStateException("Incoming identity changed");
      String windowDump=EndpointWindowTrace.dump();barBefore=windowDump;
@@ -118,26 +135,25 @@ final class GlassCapture extends Binder {
     if(code==11&&!workspaceBefore.fits(w,h))throw new IllegalStateException("Workspace bounds pending");
     int rotation=info.getClass().getField("rotation").getInt(info);
     if(info.getClass().getField("state").getInt(info)!=2)throw new IllegalStateException("Screen off — capture paused");
+    if(outgoingNative&&!matchesCommittedPrimary(info,livePhysical,w,h,rotation))throw new IllegalStateException("Outgoing panel is changing");
     Bitmap bitmap;
+    Object afterLatch=null;
     if(code==9){
      long pairStarted=SystemClock.elapsedRealtime();
      HomeNativeComposition.Result home=HomeNativeCapture.capture(wm,wa,displayId,w,h,excluded,appIdentity.uid,homeReference);
-     bitmap=home.bitmap;ownedHomeBitmap=bitmap;
+     bitmap=home.bitmap;ownedBitmap=bitmap;
      result.putLong("homePairMs",SystemClock.elapsedRealtime()-pairStarted);
      result.putString("backend","Composed Home + launcher validation probe on display "+displayId);
      result.putString("homeAgreement",home.agreement);
      result.putIntArray("homeContent",new int[]{home.content.count,home.content.visible,home.content.solid});
     }else{
     DisplayCaptureApi captureApi=captureApi(wa);
-    Class<?> builder=captureApi.builder;Object b=captureApi.constructor.newInstance();
-    builder.getMethod("setSourceCrop",Rect.class).invoke(b,new Rect(0,0,w,h));
     int longSide=Math.max(w,h);
-    int maxSide=code==5?AppCaptureRaster.side(longSide,appRasterPercent):code==6?320:code==1?640:1440;
-    builder.getMethod("setFrameScale",float.class).invoke(b,Math.min(1f,(float)maxSide/longSide));
+    int maxSide=code==5?AppCaptureRaster.side(longSide,appRasterPercent):code==6?320:outgoingNative?longSide:code==1?liveSide:1440;
+    Object b=captureApi.argsBuilder(new Rect(0,0,w,h),Math.min(1f,(float)maxSide/longSide),excluded);
     if(code==5)result.putFloat("blurRadiusScale",AppCaptureRaster.blurScale(longSide,maxSide));
-    builder.getMethod("setExcludeLayers",SurfaceControl[].class).invoke(b,(Object)excluded);
     if(appIdentity!=null)captureApi.restrictOwner(b,appIdentity.uid);
-    Object args=builder.getMethod("build").invoke(b);
+    Object args=captureApi.build.invoke(b);
     Object shot;
     try(CaptureCompletion<Object> completion=new CaptureCompletion<>(GlassCapture::releaseShot)){
      // JNI keeps a weak reference to this callback; keep a strong reference until completion.
@@ -153,15 +169,41 @@ final class GlassCapture extends Binder {
     result.putString("backend","WindowManager display "+displayId+" / "+captureApi.name);
     buffer=(HardwareBuffer)shot.getClass().getMethod("getHardwareBuffer").invoke(shot);
     if((boolean)shot.getClass().getMethod("containsSecureLayers").invoke(shot))throw new IllegalStateException("Protected content omitted");
+    if(latchAtShutter){
+     // The compositor has acquired the pixels. Bind them to their physical D0
+     // before a large bitmap copy lets the requested display exchange complete.
+     afterLatch=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,displayId);
+     if(!matchesCommittedPrimary(afterLatch,livePhysical,w,h,rotation)||
+        (boolean)wa.getMethod("isKeyguardLocked").invoke(wm)||
+        !outgoingTask.equals(org.duofold.live.experimental.b8.OutgoingCaptureSource.currentKey()))
+      throw new IllegalStateException("Outgoing task, lock or panel changed during capture");
+    }
     Bitmap hardware=(Bitmap)shot.getClass().getMethod("asBitmap").invoke(shot);
     if(hardware==null)throw new IllegalStateException("No readable frame");
-    try{bitmap=hardware.copy(Bitmap.Config.ARGB_8888,false);}finally{hardware.recycle();}
-    if(bitmap==null)throw new IllegalStateException("No readable copy");
-    ownedHomeBitmap=bitmap; // Every rejected/exceptional capture owns its copy until delivery.
+    if(latchAtShutter){
+     // Parcel the immutable capture to the hardware Canvas. The blur worker
+     // makes its readable copy after the app has received the original.
+     bitmap=hardware;
+    }else{
+     try{bitmap=hardware.copy(Bitmap.Config.ARGB_8888,false);}finally{hardware.recycle();}
     }
-    Object after=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,displayId);
+    if(bitmap==null)throw new IllegalStateException("No readable copy");
+    ownedBitmap=bitmap; // Every rejected/exceptional capture owns its copy until delivery.
+    }
+    Object after=latchAtShutter?afterLatch:Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,displayId);
     if(after==null || after.getClass().getField("state").getInt(after)!=2 || after.getClass().getField("logicalWidth").getInt(after)!=w || after.getClass().getField("logicalHeight").getInt(after)!=h || after.getClass().getField("rotation").getInt(after)!=rotation ||
        !java.util.Objects.equals(info.getClass().getField("uniqueId").get(info),after.getClass().getField("uniqueId").get(after))){bitmap.recycle();throw new IllegalStateException("Panel changed during capture; retry before handoff");}
+    if(outgoingNative&&((boolean)wa.getMethod("isKeyguardLocked").invoke(wm)||
+        (!latchAtShutter&&(!matchesCommittedPrimary(after,livePhysical,w,h,rotation)||
+         !outgoingTask.equals(org.duofold.live.experimental.b8.OutgoingCaptureSource.currentKey())))))
+     throw new IllegalStateException("Outgoing task, lock or panel changed during capture");
+    if(handoffPrimary){
+     if((boolean)wa.getMethod("isKeyguardLocked").invoke(wm))throw new IllegalStateException("Locked during handoff capture");
+     String physical=String.valueOf(info.getClass().getField("uniqueId").get(info));
+     int geometrySlot=Math.min(w,h)/(float)Math.max(w,h)>.7f?1:0;
+     if(geometrySlot==destination&&matchesCommittedPrimary(info,physical,w,h,rotation)&&
+        matchesCommittedPrimary(after,physical,w,h,rotation))result.putBundle("handoffPanels",panels.captureSnapshot());
+    }
     if(code==5||code==6||code==9||code==11){
      String windowDump=EndpointWindowTrace.dump();barAfter=windowDump;
      long windowObservedAt=SystemClock.elapsedRealtime();
@@ -190,38 +232,42 @@ final class GlassCapture extends Binder {
       AppCaptureBands bands=AppCaptureBands.sample(bitmap.getWidth(),bitmap.getHeight(),bitmap::getPixel);
       if(!bands.hasPixels)throw new IllegalStateException("APP_OWNER_PIXELS_EMPTY; retain previous app image");
       if(bands.fadedFromOpaque(expectOpaque))
-       throw new IllegalStateException("APP_CAPTURE_FADED "+bands.report()+"; retaining previous app image");
+       throw new IllegalStateException("APP_CAPTURE_FADED "+bands.report()+"; opaque reference; waiting for settled alpha >=254 in a content band; retaining previous app image");
       result.putBoolean("opaqueAppReference",bands.opaqueReference());
       result.putString("provenance","selectedTask="+exactTask+" display="+displayId+" ownerUid="+appIdentity.uid+" windows="+appIdentity.windows+" stable before/after; owner-filtered display; "+bands.report()+"; explicit Duo/photo exclusions; not task-isolated or optical proof");
      }
      if(code==9)result.putString("provenance","selectedTask="+exactTask+" display="+displayId+" launcherOwner="+appIdentity.uid+" registeredWallpaperOwner="+wallpaperIdentity.uid+"; stable before/after; composed Home retained once, wallpaper UID filter=off; launcher probe validation only; "+java.util.Arrays.toString(result.getIntArray("homeContent"))+" alpha counts; "+result.getString("homeAgreement")+"; pairMs="+result.getLong("homePairMs")+" guardedTotalMs="+(SystemClock.elapsedRealtime()-captureStarted)+"; separate captures, not task-isolated or optical proof");
     }
-    java.util.ArrayList<Bundle> bars=new java.util.ArrayList<>();
-    for(SystemBarRegions.Region region:appIdentity!=null?java.util.Collections.<SystemBarRegions.Region>emptyList():SystemBarRegions.stable(SystemBarRegions.parse(barBefore,displayId,w,h),SystemBarRegions.parse(barAfter,displayId,w,h))){
-     Bundle row=new Bundle();row.putString("kind",region.kind);row.putIntArray("bounds",new int[]{region.left,region.top,region.right,region.bottom});bars.add(row);
+    if(prefetchKey!=null&&!prefetchKey.isEmpty()&&!prefetchKey.equals(org.duofold.live.experimental.b8.OutgoingCaptureSource.currentKey()))throw new IllegalStateException("Prefetch source changed after capture");
+    if(code!=1){
+     java.util.ArrayList<Bundle> bars=new java.util.ArrayList<>();
+     for(SystemBarRegions.Region region:appIdentity!=null?java.util.Collections.<SystemBarRegions.Region>emptyList():SystemBarRegions.stable(SystemBarRegions.parse(barBefore,displayId,w,h),SystemBarRegions.parse(barAfter,displayId,w,h))){
+      Bundle row=new Bundle();row.putString("kind",region.kind);row.putIntArray("bounds",new int[]{region.left,region.top,region.right,region.bottom});bars.add(row);
+     }
+     result.putParcelableArrayList("systemBars",bars);result.putString("systemBarEvidence",appIdentity!=null?"not supplied by owner-filtered app image; independent destination capture":SystemBarRegions.evidence(barAfter,displayId,w,h));
     }
-    result.putParcelableArrayList("systemBars",bars);result.putString("systemBarEvidence",appIdentity!=null?"not supplied by owner-filtered app image; independent destination capture":SystemBarRegions.evidence(barAfter,displayId,w,h));
-    result.putString("physicalId",String.valueOf(info.getClass().getField("uniqueId").get(info)));result.putInt("displayId",displayId);result.putParcelable("bitmap",bitmap);result.putInt("width",w);result.putInt("height",h);result.putInt("rotation",rotation);result.putLong("stamp",captureStarted);result.putBoolean("ok",true);ownedHomeBitmap=null;
+    result.putString("physicalId",String.valueOf(info.getClass().getField("uniqueId").get(info)));result.putInt("displayId",displayId);result.putParcelable("bitmap",bitmap);result.putInt("width",w);result.putInt("height",h);result.putInt("rotation",rotation);result.putLong("stamp",captureStarted);result.putBoolean("ok",true);
+    replyBitmap=ownedBitmap;ownedBitmap=null;
    }else throw new IllegalArgumentException("Unknown operation");
   }catch(Exception e){Throwable cause=e;while(cause.getCause()!=null)cause=cause.getCause();result.putString("error",cause.getClass().getSimpleName()+": "+cause.getMessage());}
-  finally{if(ownedHomeBitmap!=null&&!ownedHomeBitmap.isRecycled())ownedHomeBitmap.recycle();if(buffer!=null)buffer.close();for(SurfaceControl sc:excluded)if(sc!=null)sc.release();if(critical)WindowWorkPriority.INSTANCE.leaveCritical();Binder.restoreCallingIdentity(identity);}
+  finally{if(ownedBitmap!=null&&!ownedBitmap.isRecycled())ownedBitmap.recycle();if(buffer!=null)buffer.close();for(SurfaceControl sc:excluded)if(sc!=null)sc.release();if(critical)WindowWorkPriority.INSTANCE.leaveCritical();Binder.restoreCallingIdentity(identity);}
   try{reply.writeNoException();reply.writeBundle(result);return true;}
-  finally{if(evidenceArchive!=null)try{evidenceArchive.close();}catch(IOException ignored){}}
+  finally{
+   // The parcel now owns its serialized pixels or buffer reference, including for software frames.
+   if(replyBitmap!=null&&!replyBitmap.isRecycled())replyBitmap.recycle();
+   if(evidenceArchive!=null)try{evidenceArchive.close();}catch(IOException ignored){}}
  }
  static Bitmap captureBitmap(Object wm,Class<?> wa,int display,int w,int h,SurfaceControl[] excluded)throws Exception{
   return captureBitmap(wm,wa,display,w,h,excluded,1440);
  }
  static Bitmap captureBitmap(Object wm,Class<?> wa,int display,int w,int h,SurfaceControl[] excluded,int maxSide)throws Exception{
   DisplayCaptureApi api=DisplayCaptureApi.resolve(Class::forName,wa,Rect.class,SurfaceControl[].class);
-  Object builder=api.constructor.newInstance();
-  api.builder.getMethod("setSourceCrop",Rect.class).invoke(builder,new Rect(0,0,w,h));
-  api.builder.getMethod("setFrameScale",float.class).invoke(builder,Math.min(1f,maxSide/(float)Math.max(w,h)));
-  api.builder.getMethod("setExcludeLayers",SurfaceControl[].class).invoke(builder,(Object)excluded);
+  Object builder=api.argsBuilder(new Rect(0,0,w,h),Math.min(1f,maxSide/(float)Math.max(w,h)),excluded);
   Object shot;
   try(CaptureCompletion<Object> completion=new CaptureCompletion<>(GlassCapture::releaseShot)){
    Object callback=api.statusCallback?(java.util.function.ObjIntConsumer<Object>)completion::accept:(java.util.function.Consumer<Object>)(item->completion.accept(item,0));
    Object listener=api.listenerConstructor.newInstance(callback);
-   try{api.capture.invoke(wm,display,api.builder.getMethod("build").invoke(builder),listener);shot=completion.await(250);}
+   try{api.capture.invoke(wm,display,api.build.invoke(builder),listener);shot=completion.await(250);}
    finally{java.lang.ref.Reference.reachabilityFence(callback);java.lang.ref.Reference.reachabilityFence(listener);}
   }
   HardwareBuffer buffer=null;Bitmap hardware=null;

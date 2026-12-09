@@ -36,10 +36,11 @@ final class ConcurrentController {
  synchronized void powerOverrideEnabled(boolean enabled){if(powerOverrideEnabled&&!enabled&&powerOverride!=null)powerOverride.cancel("option disabled");powerOverrideEnabled=enabled;}
  private final EndpointPowerTrace endpointPower=new EndpointPowerTrace();
  private final HandoffTracePolicy tracePolicy=new HandoffTracePolicy();
- synchronized void observeMotion(float angle,boolean fresh,boolean allowed,float open,boolean dual,boolean windowFirst){
-  String event=tracePolicy.update(angle,fresh,allowed,FoldThreshold.sanitize(open),SystemClock.elapsedRealtime());
+ synchronized void observeMotion(float angle,boolean fresh,boolean allowed,float open,String label){
+  String route="; route="+label;
+  String event=tracePolicy.update(angle,fresh,allowed,FoldThreshold.sanitize(open),SystemClock.elapsedRealtime(),route);
   if(event.isEmpty())return;
-  String route="; route="+(dual?(windowFirst?"dual window-first":"dual original"):"normal (dual OFF)");
+  if(event.startsWith("STOP")){endpointPower.stop(event+route);return;}
   if(event.startsWith("MOTION"))endpointPower.motion(event+route);
   else endpointPower.arm(event+route);
  }
@@ -58,9 +59,10 @@ final class ConcurrentController {
  private long afterReleaseAt;private int afterReleaseStage;
  private final ArrayDeque<String> samples=new ArrayDeque<>();
  private long sampledAt;private String panelSample="";private boolean capturedTasks;
- private void log(String text){samples.addLast(SystemClock.elapsedRealtime()+": "+text);while(samples.size()>90)samples.removeFirst();}
+ private void log(String text){if(!DiagnosticWindow.active())return;samples.addLast(SystemClock.elapsedRealtime()+": "+text);while(samples.size()>90)samples.removeFirst();}
  synchronized String trace(){return "Screenshot panel trace (software states, not optical proof):\n"+String.join("\n",samples)+"\n"+windows.report()+"\n"+endpointPower.report()+(powerOverride==null?"\nSamsung ON override experiment: not armed":("\n"+powerOverride.report()));}
  private void samplePanels(float angle,boolean windowReady,boolean ready,boolean force){
+  if(!DiagnosticWindow.active())return;
   long now=SystemClock.elapsedRealtime();if(!force&&now-sampledAt<100)return;sampledAt=now;
   try{
    Object dm=Class.forName("android.hardware.display.DisplayManagerGlobal").getMethod("getInstance").invoke(null);
@@ -78,6 +80,7 @@ final class ConcurrentController {
   }catch(Exception e){if(force)log("Display sample failed: "+e);}
  }
  private void logNativeTasks(){
+  if(!DiagnosticWindow.active())return;
   try{
    Object atm=Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
    for(int display=0;display<=1;display++){

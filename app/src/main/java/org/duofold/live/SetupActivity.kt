@@ -1,216 +1,419 @@
 package org.duofold.live
 
 import android.Manifest
-import android.content.*
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.net.Uri
-import android.os.*
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Parcel
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.duofold.live.wallpaperlayer.WallpaperActivity
 import rikka.shizuku.Shizuku
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
-/** First-install wizard. Existing users never enter this activity automatically. */
 class SetupActivity : ComponentActivity() {
- private val prefs by lazy { getSharedPreferences("first_run",0) }
- private var stage by mutableIntStateOf(0)
- private var message by mutableStateOf("")
- private var applying by mutableStateOf(false)
- private var attempted=false
- private var bound=false
- private val args by lazy { PrivilegedAccess.UserServiceArgs(ComponentName(this,WallpaperSetupService::class.java)).daemon(false).processNameSuffix("wallpaper_setup").version(BuildConfig.VERSION_CODE) }
- private val listener=Shizuku.OnRequestPermissionResultListener { _, result ->
-  runOnUiThread { message=if(result==PackageManager.PERMISSION_GRANTED)"Shizuku authorized. Continue with wallpaper setup below." else "Shizuku access was declined. Tap Authorize to try again." }
- }
- private val connection=object:ServiceConnection {
-  override fun onServiceConnected(name:ComponentName,binder:IBinder){
-   Thread {
-    var success=false
-    val result=try {
-     val input=Parcel.obtain();val output=Parcel.obtain()
-     try {
-      input.writeInterfaceToken(WallpaperSetupService.TOKEN)
-      input.writeInt(if(intent.getBooleanExtra("repair",false)||prefs.getBoolean("repair_required",false)) 1 else 0)
-      input.writeString(prefs.getString("wallpaper_profile",""))
-      check(binder.transact(1,input,output,0)){"Setup helper did not respond"}
-      output.readException();success=output.readInt()==1;output.readString() ?: "No result"
-     } finally { input.recycle();output.recycle() }
-    } catch(e:Exception){"Setup failed: ${e.message}. Tap Retry."}
-    runOnUiThread {
-     applying=false;message=result
-     if(success){prefs.edit().putBoolean("wallpaper_verified",true).remove("repair_required").apply();go(3)}
-     releaseHelper()
+    private val prefs by lazy { getSharedPreferences("first_run", MODE_PRIVATE) }
+    private val repairing by lazy { intent.getBooleanExtra("repair", false) || prefs.getBoolean("repair_required", false) }
+    private val appLabel by lazy { applicationInfo.loadLabel(packageManager).toString() }
+    private val args by lazy {
+        PrivilegedAccess.UserServiceArgs(ComponentName(this, WallpaperSetupService::class.java))
+            .daemon(false).processNameSuffix("wallpaper_setup").version(BuildConfig.VERSION_CODE)
     }
-   }.start()
-  }
-  override fun onServiceDisconnected(name:ComponentName){bound=false;applying=false;message="Setup helper disconnected. Restart Shizuku if needed, then retry."}
- }
- private fun releaseHelper(){if(bound){runCatching{PrivilegedAccess.unbindUserService(args,connection,true)};bound=false}}
- private fun go(step:Int){stage=step;prefs.edit().putInt("step",step).apply()}
- private var applyGeneration=0
- private fun startApply(){
-  if(applying)return
-  try{WallpaperProfile.resolve(Build.MODEL,prefs.getString("wallpaper_profile",""))}catch(e:IllegalArgumentException){message=e.message ?: "Choose your Fold model above";return}
-  if(runCatching{PrivilegedAccess.getUid()}.getOrDefault(-1) !in listOf(0,2000)){message="Wallpaper setup requires authorized Shizuku or root access.";return}
-  val generation=++applyGeneration
-  attempted=true;prefs.edit().putBoolean("wallpaper_verified",false).apply();applying=true;message="Applying the required fold wallpaper to both home screens…"
-  try {bound=true;PrivilegedAccess.bindUserService(args,connection);android.os.Handler(mainLooper).postDelayed({if(applying&&generation==applyGeneration){applying=false;message="Wallpaper setup timed out. Check Shizuku, then tap Retry wallpaper setup.";releaseHelper()}},15000)}
-  catch(e:Exception){bound=false;applying=false;message="Could not start setup: ${e.message}. Tap Retry."}
- }
- private fun open(intent:Intent){runCatching{startActivity(intent)}.onFailure{Toast.makeText(this,"This screen is unavailable. Open it in Settings.",Toast.LENGTH_LONG).show()}}
- private fun link(url:String)=open(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
- override fun onCreate(savedInstanceState:Bundle?){
-  super.onCreate(savedInstanceState)
-  stage=if(intent.getBooleanExtra("repair",false)) 2 else prefs.getInt("step",0)
-  Shizuku.addRequestPermissionResultListener(listener)
-  setContent {
-   DuoTheme{
-    val scope=rememberCoroutineScope()
-    var custom by remember{mutableStateOf(prefs.getBoolean("custom",false))}
-    var hasPhoto by remember{mutableStateOf(File(filesDir,"photo.jpg").exists())}
-    var loading by remember{mutableStateOf(false)}
-    var shizuku by remember{mutableStateOf(false)}
-    var authorized by remember{mutableStateOf(false)}
-    var overlay by remember{mutableStateOf(false)}
-    var accessibility by remember{mutableStateOf(false)}
-    var consent by remember{mutableStateOf(RuntimeConsent.ready(this@SetupActivity))}
-    var usb by remember{mutableStateOf(false)}
-    LaunchedEffect(Unit){while(true){
-     shizuku=runCatching{PrivilegedAccess.pingBinder()}.getOrDefault(false)
-     authorized=shizuku && runCatching{PrivilegedAccess.checkSelfPermission()==PackageManager.PERMISSION_GRANTED}.getOrDefault(false)
-     overlay=Settings.canDrawOverlays(this@SetupActivity)
-     accessibility=StandaloneService.instance!=null
-     consent=RuntimeConsent.ready(this@SetupActivity)
 
-     delay(500)
-    }}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){
-     loading=true;message="Preparing your photo…"
-     scope.launch {
-      runCatching {withContext(Dispatchers.IO){
-       val bitmap=WallpaperPhoto.decode(this@SetupActivity,uri)
-       try {
-        val temp=File(filesDir,"setup-photo.tmp")
-        temp.outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.JPEG,100,it)){"Image encoding failed"}}
-        Files.move(temp.toPath(),File(filesDir,"photo.jpg").toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE)
-       }finally{bitmap.recycle()}
-      }}.onSuccess{hasPhoto=true;message="Photo selected. It will appear behind your home-screen icons."}
-       .onFailure{message="Photo could not be loaded: ${it.message}"}
-      loading=false
-     }
-    }}
-    Surface(Modifier.fillMaxSize()){
-     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-      Text("Duo Fold Live",color=Color(0xff91ded2),style=MaterialTheme.typography.labelLarge)
-      Text("Make the fold yours.",style=MaterialTheme.typography.headlineLarge)
-      Text("Setup ${stage+1} of 4",style=MaterialTheme.typography.labelLarge)
-      LinearProgressIndicator(progress={(stage+1)/4f},modifier=Modifier.fillMaxWidth())
-      if(!applying)DeviceProfileChoice{if(stage==3)go(2);message="Wallpaper profile selected. Apply required wallpapers to use it."}
-      when(stage){
-       0->{
-        Text("The wallpaper that powers the fold",style=MaterialTheme.typography.headlineSmall)
-        Text("Duo uses Samsung’s interactive fold wallpaper to read the hinge angle. Setup will apply it to BOTH the inner and cover home screens, including the cover-screen option Samsung normally hides.")
-        Text("This replaces your current home wallpapers and remains applied if you disable Duo. You can change them later in Samsung wallpaper settings. Your lock-screen wallpaper is not changed by this setup.")
-        Text("Next, choose whether to cover it with your own photo. Then we’ll connect Shizuku (or your existing root access) and apply the required wallpaper automatically. No root is needed.")
-        Text("Regional SM-F971, SM-F976, and SM-F966 model numbers are recognized. Other models may also proceed with a warning. Android 17 is still required; Samsung wallpaper components and APIs are checked separately. Only SM-F971U has been tested.",style=MaterialTheme.typography.bodySmall)
-        Button(onClick={go(1)}){Text("Continue")}
-       }
-       1->{
-        Text("Use a custom wallpaper?",style=MaterialTheme.typography.headlineSmall)
-        Text("Your photo can sit behind the icons while Samsung’s wallpaper keeps supplying live hinge angles underneath.")
-        FilterChip(selected=!custom,onClick={custom=false;prefs.edit().putBoolean("custom",false).apply()},label={Text("No · use Samsung’s wallpaper")})
-        FilterChip(selected=custom,onClick={custom=true;prefs.edit().putBoolean("custom",true).apply()},label={Text("Yes · choose my photo")})
-        if(custom){
-         OutlinedButton(onClick={picker.launch(arrayOf("image/*"))},enabled=!loading){Text(if(hasPhoto)"Change selected photo" else "Choose photo")}
-         Text("The custom photo can briefly reveal Samsung’s wallpaper when unlocking. This existing limitation is still being worked on.",style=MaterialTheme.typography.bodySmall)
+    private var access by mutableStateOf(SetupAccess())
+    private var repairVerified = false
+    private var shizukuAction by mutableStateOf(ShizukuAction.Install)
+    private var managerInstalled by mutableStateOf(false)
+    private var notificationsAllowed by mutableStateOf(false)
+    private var profile by mutableStateOf("")
+    private var applying by mutableStateOf(false)
+    private var notice by mutableStateOf("")
+    private var help by mutableStateOf(false)
+    private var pendingConnection: ServiceConnection? = null
+    private var bindTimeout: Job? = null
+
+    private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh() }
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    private val binderReceived = Shizuku.OnBinderReceivedListener { refreshIfActive() }
+    private val binderDied = Shizuku.OnBinderDeadListener { refreshIfActive() }
+    private val permissionResult = Shizuku.OnRequestPermissionResultListener { request, result ->
+        if (request == AUTH_REQUEST) runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            refresh()
+            if (result != PERMISSION_GRANTED && shizukuAction != ShizukuAction.Manage)
+                notice = "Authorization was declined. Try again or open Connection help."
         }
-        Button(onClick={message="";go(2)},enabled=!loading&&(!custom||hasPhoto)){Text("Continue to connection")}
-       }
-       2->{
-        Text("Connect privileged access",style=MaterialTheme.typography.headlineSmall)
-        Text("FoldInteractive is part of Samsung’s built-in wallpaper system, not a separate download. Duo needs its interactive fold wallpaper on both HOME screens. Other models may not contain a compatible profile.")
-        RootAccessControls()
-        val rootSelected=remember { mutableStateOf(PrivilegedAccess.rootSelected()) }
-        LaunchedEffect(Unit){while(true){rootSelected.value=PrivilegedAccess.rootSelected();delay(500)}}
-        if(!rootSelected.value){
-        Text("Shizuku gives Duo the access needed to install the fold wallpaper on both screens and read live hinge angles. After authorization, tap Apply required wallpapers below. Wallpaper compatibility is checked separately.")
-        Text(if(authorized)"Shizuku connected and authorized" else if(shizuku)"Shizuku connected · authorization needed" else "Duo has not received a Shizuku connection")
-        Button(onClick={link("https://github.com/thejaustin/ShizukuPlus/releases")}){Text("Download Shizuku+ (Recommended)")}
-        Text("If you installed Shizuku, uninstall it first to avoid conflicts. Install Shizuku+ from the link above, start it using wireless or USB debugging (ADB mode), then authorize Duo again.",style=MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick={val intent=packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api");if(intent!=null)open(intent)else link("https://github.com/thejaustin/ShizukuPlus/releases")}){Text("Open installed Shizuku")}
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         FilterChip(selected=!usb,onClick={usb=false},label={Text("Wireless")})
-         FilterChip(selected=usb,onClick={usb=true},label={Text("USB / computer")})
-        }
-        Text("In Samsung Settings → About phone → Software information, tap Build number seven times. Then open Developer options.")
-        if(!usb){
-         Text("Connect to Wi-Fi. Enable USB debugging and Wireless debugging. In Shizuku, tap Pairing; open Wireless debugging → Pair device with pairing code, and enter that code in Shizuku’s notification. Return to Shizuku and tap Start.")
-        }else{
-         Text("Enable USB debugging and connect to your computer. Download and extract Google’s platform-tools. Open PowerShell inside that extracted folder, run .\\adb.exe devices, and accept the phone’s debugging prompt. Then run the start command below, or copy the current command shown in Shizuku.")
-         OutlinedButton(onClick={link("https://developer.android.com/tools/releases/platform-tools")}){Text("Download platform-tools")}
-         OutlinedButton(onClick={
-          (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Start Shizuku",".\\adb.exe shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh"))
-          Toast.makeText(this@SetupActivity,"Windows command copied",Toast.LENGTH_SHORT).show()
-         }){Text("Copy Windows start command")}
-         Text("Mac / Linux: use ./adb instead of .\\adb.exe.",style=MaterialTheme.typography.bodySmall)
-        }
-        OutlinedButton(onClick={open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))}){Text("Open Developer options")}
-        Button(onClick={message=ShizukuAccess.request(this@SetupActivity,74)},enabled=!applying){Text(if(authorized)"Check Shizuku authorization" else "Authorize / check connection")}
-        }
-        OutlinedButton(onClick={ShizukuAccess.copy(this@SetupActivity)}){Text("Copy connection report")}
-        if(applying)CircularProgressIndicator()
-        if(!applying&&authorized&&prefs.getBoolean("wallpaper_verified",false))Button(onClick={go(3)}){Text("Continue") }
-        if(!applying&&authorized)Button(onClick={startApply()}){Text(if(attempted)"Retry wallpaper setup" else "Apply required wallpapers")}
-        if(!rootSelected.value){
-        Text("After reboot, start Shizuku again. Allow Shizuku and Duo to run in the background; keep Developer options enabled.",style=MaterialTheme.typography.bodySmall)
-        TextButton(onClick={link("https://shizuku.rikka.app/guide/setup/")}){Text("Official Shizuku setup guide")}
-        }
-       }
-       3->{
-        OutlinedButton(onClick={open(Intent(this@SetupActivity,PrivacyActivity::class.java))}){Text("Review privacy & consent")}
-        Text("Ready for the animation",style=MaterialTheme.typography.headlineSmall)
-        Text("The required Samsung fold wallpaper is configured on both home screens. Finish these Android permissions so the animation can run over other apps.")
-        OutlinedButton(onClick={open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))}){Text(if(overlay)"Overlay access granted" else "Allow display over other apps")}
-        OutlinedButton(onClick={open(Intent(this@SetupActivity,PrivacyActivity::class.java))}){Text(if(accessibility)"Accessibility connected" else "Enable Duo accessibility")}
-        Text("1. Settings → Accessibility → Installed apps → Duo Fold Live: try enabling it. 2. If Restricted setting appears: Settings → Apps → Duo Fold Live → ⋮ → Allow restricted settings; confirm. 3. Return to Accessibility and enable Duo. If the ⋮ menu is missing, report the exact warning and your Android/One UI version. Overlay permission is separate. Enable accessibility only if you trust the app.",style=MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick={open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}){Text("Open app info")}
-        OutlinedButton(onClick={if(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),75)}){Text("Allow service notifications")}
-        Text("Default: Windowed Glass, inspired by iPhone Duo with even more windowed glass. Choose styles in Folding animation styles. Keep-awake is optional; choose it in Privacy & controls.")
-        Button(onClick={
-         if(!authorized){message="Authorize your selected connection before finishing.";attempted=false;go(2);return@Button}
-         prefs.edit().putInt("state",2).commit()
-         getSharedPreferences("standalone",0).edit().putBoolean("enabled",true).apply()
-         startForegroundService(Intent(this@SetupActivity,FoldBackgroundService::class.java))
-         StandaloneService.instance?.restart()
-         startActivity(Intent(this@SetupActivity,MainActivity::class.java))
-         if(custom&&hasPhoto)startActivity(Intent(this@SetupActivity,org.duofold.live.wallpaperlayer.WallpaperActivity::class.java).putExtra("auto_enable",true))
-         finish()
-        },enabled=consent&&overlay&&accessibility&&prefs.getBoolean("wallpaper_verified",false)){Text("Finish & enable animation")}
-       }
-      }
-      if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
-      if(stage>0&&!applying)TextButton(onClick={message="";go(stage-1)}){Text("Back")}
-     }
     }
-   }
-  }
- }
- override fun onDestroy(){Shizuku.removeRequestPermissionResultListener(listener);if(!applying)releaseHelper();super.onDestroy()}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableDuoEdgeToEdge()
+        repairVerified = savedInstanceState?.getBoolean("repair_verified") == true
+        profile = prefs.getString("wallpaper_profile", "").orEmpty()
+        refresh()
+        Shizuku.addBinderReceivedListenerSticky(binderReceived)
+        Shizuku.addBinderDeadListener(binderDied)
+        Shizuku.addRequestPermissionResultListener(permissionResult)
+        setContent {
+            DuoTheme {
+                val backend by PrivilegedAccess.state().collectAsStateWithLifecycle()
+                val serviceConnected by StandaloneService.connected.collectAsStateWithLifecycle()
+                LaunchedEffect(backend, serviceConnected) { refresh() }
+                val route = access.route
+                val root = backend.root
+                val action = when (route) {
+                    SetupRoute.Connect -> when {
+                        backend.busy -> "Waiting for root access…"
+                        root -> "Request root access"
+                        else -> shizukuAction.label
+                    }
+                    SetupRoute.Wallpaper -> if (applying) "Applying wallpapers…" else "Apply to both Home screens"
+                    SetupRoute.Consent -> "Review access"
+                    SetupRoute.Overlay -> "Open overlay settings"
+                    SetupRoute.Accessibility -> "Open accessibility settings"
+                    SetupRoute.Ready -> "Enable fold animation"
+                }
+                val description = when (route) {
+                    SetupRoute.Connect -> when {
+                        root || backend.busy -> "Allow Duo in your root manager so it can follow your hinge."
+                        shizukuAction == ShizukuAction.Manage -> "In Shizuku, open Authorized applications and allow ${appLabel}."
+                        else -> shizukuAction.instruction
+                    }
+                    SetupRoute.Wallpaper -> if (DeviceCompatibility.isEligible(Build.MODEL, Build.VERSION.SDK_INT))
+                        "Samsung’s interactive wallpaper replaces your current cover and inner Home wallpapers. You can add your photo in Customize."
+                        else "These Samsung wallpapers require Android 17. This device runs Android ${Build.VERSION.RELEASE}."
+                    SetupRoute.Consent -> "Review how Duo uses accessibility and screen content to animate the switch between displays."
+                    SetupRoute.Overlay -> "Choose ${appLabel} in Android settings and turn on Allow display over other apps."
+                    SetupRoute.Accessibility -> "Under Installed apps, choose ${appLabel} and turn on its accessibility service."
+                    SetupRoute.Ready -> "Both Home wallpapers are in place. Turn on the animation, then fold or unfold to try it."
+                }
+                val title = when (route) {
+                    SetupRoute.Connect -> if (repairing) "Reconnect your Fold" else "Connect your Fold"
+                    SetupRoute.Wallpaper -> if (repairing) "Restore your wallpapers" else "Set your Home wallpapers"
+                    SetupRoute.Consent -> "Choose what Duo can access"
+                    SetupRoute.Overlay -> "Let Duo draw the transition"
+                    SetupRoute.Accessibility -> "Connect accessibility"
+                    SetupRoute.Ready -> "Your Fold is ready"
+                }
+                val secondaryLabel = when (route) {
+                    SetupRoute.Connect -> "Connection help"
+                    SetupRoute.Accessibility -> "Android blocked this setting?"
+                    SetupRoute.Ready -> if (BuildConfig.IS_PLAY || notificationsAllowed) null else "Allow support reminders"
+                    else -> null
+                }
+                key(route) {
+                    SetupScreen(
+                        route = route, repair = repairing, title = title, description = description,
+                        notice = notice, action = action, secondary = secondaryLabel,
+                        enabled = !applying && !(route == SetupRoute.Connect && backend.busy) &&
+                            (route != SetupRoute.Wallpaper || (DeviceCompatibility.isEligible(Build.MODEL, Build.VERSION.SDK_INT) &&
+                                (DeviceCompatibility.isRecognized(Build.MODEL) || profile.isNotEmpty()))),
+                        onAction = { primary(route) },
+                        onSecondary = {
+                            if (route == SetupRoute.Ready) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            else help = true
+                        }
+                    ) {
+                        if (route == SetupRoute.Wallpaper && !DeviceCompatibility.isRecognized(Build.MODEL) &&
+                            DeviceCompatibility.isEligible(Build.MODEL, Build.VERSION.SDK_INT)) {
+                            Text("Choose your model. Compatibility with ${Build.MODEL} is unverified.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                for ((id, label) in listOf("fold7" to "Fold 7", "fold8" to "Fold 8 / Ultra")) {
+                                    FilterChip(selected = profile == id, enabled = !applying, onClick = {
+                                        profile = id
+                                        prefs.edit().putString("wallpaper_profile", id).apply()
+                                    }, label = { Text(label) })
+                                }
+                            }
+                        }
+                    }
+                }
+                if (help) HelpDialog(route, root, backend.busy)
+            }
+        }
+    }
+
+    private fun primary(route: SetupRoute) {
+        refresh()
+        if (route != access.route) return
+        notice = ""
+        when (route) {
+            SetupRoute.Connect -> when {
+                PrivilegedAccess.rootSelected() -> requestRoot()
+                shizukuAction == ShizukuAction.Authorize -> {
+                    runCatching { Shizuku.requestPermission(AUTH_REQUEST) }
+                        .onFailure { notice = "Authorization could not open. Restart Shizuku and try again." }
+                }
+                shizukuAction == ShizukuAction.Install || shizukuAction == ShizukuAction.Update -> link(SHIZUKU_DOWNLOAD)
+                else -> openShizuku()
+            }
+            SetupRoute.Wallpaper -> applyWallpaper()
+            SetupRoute.Consent -> reviewAccess()
+            SetupRoute.Overlay -> open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            SetupRoute.Accessibility -> open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            SetupRoute.Ready -> finishSetup()
+        }
+    }
+
+    private fun reviewAccess() = consent.launch(
+        Intent(this, PrivacyActivity::class.java).putExtra(PrivacyActivity.EXTRA_SETUP_CONSENT, true)
+    )
+
+    @Composable
+    private fun HelpDialog(route: SetupRoute, root: Boolean, busy: Boolean) {
+        if (route == SetupRoute.Accessibility) {
+            AlertDialog(
+                onDismissRequest = { help = false }, title = { Text("Allow restricted settings") },
+                text = { Text("In App info, open the three-dot menu and choose Allow restricted settings. Then return to Accessibility and enable ${appLabel}.") },
+                confirmButton = { TextButton(onClick = {
+                    help = false
+                    open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }) { Text("Open app info") } },
+                dismissButton = { TextButton(onClick = { help = false }) { Text("Back") } }
+            )
+            return
+        }
+        if (route != SetupRoute.Connect) return
+        AlertDialog(
+            onDismissRequest = { help = false },
+            title = { Text("Connection help") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text("Start Shizuku in the same profile as Duo. After restarting your phone, start Shizuku again.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HelpAction("Shizuku setup guide") { link("https://shizuku.rikka.app/guide/setup/") }
+                    HelpAction("Open Developer options") { open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                    if (managerInstalled) HelpAction("Open Shizuku") { openShizuku() }
+                    else HelpAction("Get Shizuku+") { link(SHIZUKU_DOWNLOAD) }
+                    HelpAction("Copy connection report") { ShizukuAccess.copy(this@SetupActivity) }
+                    if (!busy) HelpAction(if (root) "Use Shizuku instead" else "Use existing root access") {
+                        help = false
+                        if (root) { PrivilegedAccess.useShizuku(); refresh() } else requestRoot()
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { help = false }) { Text("Done") } }
+        )
+    }
+
+    @Composable
+    private fun HelpAction(label: String, action: () -> Unit) {
+        TextButton(onClick = action) { Text(label) }
+    }
+
+    private fun openShizuku() {
+        val launch = packageManager.getLaunchIntentForPackage(SHIZUKU_MANAGER)
+        if (launch != null) open(launch) else link(SHIZUKU_DOWNLOAD)
+    }
+
+    private fun requestRoot() {
+        PrivilegedAccess.requestRoot { message ->
+            if (!isDestroyed && !isFinishing) {
+                refresh()
+                if (!access.authorized) notice = message
+            }
+        }
+    }
+
+    private fun link(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+    private fun open(intent: Intent) {
+        help = false
+        runCatching { startActivity(intent) }.onFailure { notice = "This screen could not open. Check your installed apps and try again." }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        managerInstalled = packageManager.getLaunchIntentForPackage(SHIZUKU_MANAGER) != null
+        refresh()
+    }
+
+    private fun refreshIfActive() = runOnUiThread {
+        if (!isFinishing && !isDestroyed) refresh()
+    }
+
+    private fun refresh() {
+        val oldRoute = access.route
+        val connected = runCatching { PrivilegedAccess.pingBinder() }.getOrDefault(false)
+        val granted = connected && runCatching { PrivilegedAccess.checkSelfPermission() == PERMISSION_GRANTED }.getOrDefault(false)
+        val authorized = granted && runCatching { PrivilegedAccess.getUid() in PRIVILEGED_UIDS }.getOrDefault(false)
+        if (!authorized && !PrivilegedAccess.rootSelected()) {
+            shizukuAction = when {
+                !connected -> if (managerInstalled) ShizukuAction.Start else ShizukuAction.Install
+                runCatching { Shizuku.isPreV11() }.getOrDefault(false) -> ShizukuAction.Update
+                granted -> ShizukuAction.Start
+                runCatching { Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(false) -> ShizukuAction.Manage
+                else -> ShizukuAction.Authorize
+            }
+        }
+        access = SetupAccess(
+            authorized, prefs.getBoolean("wallpaper_verified", false) && (!repairing || repairVerified),
+            RuntimeConsent.ready(this), Settings.canDrawOverlays(this), StandaloneService.instance != null
+        )
+        notificationsAllowed = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PERMISSION_GRANTED
+        if (access.route != oldRoute) { help = false; notice = "" }
+    }
+
+    private fun finishSetup() {
+        val settings = getSharedPreferences("standalone", MODE_PRIVATE)
+        val wasEnabled = settings.getBoolean("enabled", false)
+        settings.edit().putBoolean("enabled", true).apply()
+        try {
+            FoldBackgroundService.refresh(this)
+            StandaloneService.instance?.restart()
+        } catch (e: RuntimeException) {
+            settings.edit().putBoolean("enabled", wasEnabled).apply()
+            notice = "The service could not start. Check the Android permissions and try again."
+            return
+        }
+        val stagedPhoto = !repairing && prefs.getInt("state", 0) != 2 &&
+            prefs.getBoolean("custom", false) && File(filesDir, "photo.jpg").isFile
+        prefs.edit().putInt("state", 2).putInt("step", 3).remove("custom").apply()
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        // Honor a photo selected by a user partway through older setup versions.
+        if (stagedPhoto)
+            startActivity(Intent(this, WallpaperActivity::class.java).putExtra("auto_enable", true))
+        finish()
+    }
+
+    private fun applyWallpaper() {
+        if (applying) return
+        val selected = profile
+        val force = repairing || prefs.getBoolean("repair_required", false)
+        applying = true
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                val request = this
+                if (request !== pendingConnection) return
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { verifyWallpapers(binder, selected, force) }
+                    }
+                    if (request !== pendingConnection || isDestroyed || isFinishing) return@launch
+                    releaseHelper()
+                    result.onSuccess {
+                        repairVerified = true
+                        prefs.edit().putBoolean("wallpaper_verified", true).remove("repair_required").apply()
+                        refresh()
+                        // Continue directly to the disclosures once after an explicit apply.
+                        // Back, denial, and process restoration leave an actionable Review button.
+                        if (access.route == SetupRoute.Consent && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                            reviewAccess()
+                    }.onFailure { notice = it.message ?: "The wallpapers could not be verified. Try applying them again." }
+                }
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) {
+                if (this === pendingConnection) {
+                    releaseHelper()
+                    if (!isDestroyed && !isFinishing) notice = "The connection closed. Reconnect Shizuku or root and try again."
+                }
+            }
+        }
+        pendingConnection = connection
+        bindTimeout = lifecycleScope.launch {
+            delay(20_000)
+            if (pendingConnection === connection) {
+                releaseHelper()
+                notice = "The wallpaper service did not respond. Check Shizuku or root and try again."
+            }
+        }
+        prefs.edit().putBoolean("wallpaper_verified", false).putBoolean("repair_required", true).apply()
+        try {
+            PrivilegedAccess.bindUserService(args, connection)
+        } catch (e: RuntimeException) {
+            releaseHelper()
+            notice = "Could not connect to the wallpaper service. Check Shizuku or root and try again."
+        }
+    }
+
+    private fun verifyWallpapers(binder: IBinder, profile: String, repair: Boolean) {
+        val input = Parcel.obtain()
+        val output = Parcel.obtain()
+        try {
+            input.writeInterfaceToken(WallpaperSetupService.TOKEN)
+            input.writeInt(if (repair) 1 else 0)
+            input.writeString(profile)
+            check(binder.transact(1, input, output, 0)) { "The wallpaper service did not respond. Try again." }
+            output.readException()
+            val success = output.readInt() == 1
+            val result = output.readString()
+            check(success) { result ?: "Both Home wallpapers could not be verified. Try again." }
+        } finally {
+            output.recycle()
+            input.recycle()
+        }
+    }
+
+    private fun releaseHelper() {
+        val connection = pendingConnection ?: return
+        pendingConnection = null
+        bindTimeout?.cancel()
+        bindTimeout = null
+        applying = false
+        runCatching { PrivilegedAccess.unbindUserService(args, connection, true) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("repair_verified", repairVerified)
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeBinderReceivedListener(binderReceived)
+        Shizuku.removeBinderDeadListener(binderDied)
+        Shizuku.removeRequestPermissionResultListener(permissionResult)
+        releaseHelper()
+        super.onDestroy()
+    }
+
+    private enum class ShizukuAction(val label: String, val instruction: String) {
+        Install("Get Shizuku+", "Duo uses Shizuku to follow your hinge. Install Shizuku+, start it, then return here."),
+        Start("Open Shizuku", "Start Shizuku using wireless or USB debugging, then return here."),
+        Update("Update Shizuku+", "Your installed version needs an update. Install the latest Shizuku+, then return here."),
+        Manage("Open Shizuku", ""),
+        Authorize("Authorize in Shizuku", "Allow Duo to use Shizuku to read your hinge angle and set up both Home wallpapers.")
+    }
+
+    private companion object {
+        const val AUTH_REQUEST = 74
+        const val SHIZUKU_MANAGER = "moe.shizuku.privileged.api"
+        const val SHIZUKU_DOWNLOAD = "https://github.com/thejaustin/ShizukuPlus/releases"
+        val PRIVILEGED_UIDS = setOf(0, 2000)
+    }
 }

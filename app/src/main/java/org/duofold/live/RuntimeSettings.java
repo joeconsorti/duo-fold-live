@@ -17,6 +17,7 @@ public final class RuntimeSettings {
  public static synchronized RuntimeSettings get(Context context){if(instance==null)instance=new RuntimeSettings(context);return instance;}
  private synchronized void reload(){values=preferences.getAll();revision++;}
  public long revision(){return revision;}
+ Map<String,?> snapshot(){return values;}
  public boolean getBoolean(String key,boolean fallback){Object v=values.get(key);return v instanceof Boolean?(Boolean)v:fallback;}
  public float getFloat(String key,float fallback){Object v=values.get(key);return v instanceof Float?(Float)v:fallback;}
  public int getInt(String key,int fallback){Object v=values.get(key);return v instanceof Integer?(Integer)v:fallback;}

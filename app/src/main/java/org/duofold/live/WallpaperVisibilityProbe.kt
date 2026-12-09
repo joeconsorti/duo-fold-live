@@ -12,8 +12,9 @@ internal object WallpaperVisibilityProbe {
  private val rows=ArrayDeque<String>()
  private fun record(s:String){val row="${SystemClock.elapsedRealtime()} $s";rows.addLast(row);while(rows.size>32)rows.removeFirst();RecoveryLog.add("WALLPAPER_PIXEL $row")}
  fun report()="Wallpaper pixel diagnostic: A/B/A capture exclusion; central 80% only; capture evidence, not optical proof. Contribution may also be legitimate transparency. Busy/failed/unstable samples are not passes.\n"+rows.joinToString("\n")
- fun skipped(session:Long,stage:String,reason:String){record("session=$session stage=$stage SKIPPED $reason")}
+ fun skipped(session:Long,stage:String,reason:String){if(DiagnosticWindow.active())record("session=$session stage=$stage SKIPPED $reason")}
  fun sample(session:Long,stage:String,task:Int,physical:String,display:Int,underPresentation:Boolean=false,done:()->Unit={}){
+  if(!DiagnosticWindow.active()){done();return}
   if(busy){record("session=$session stage=$stage SKIPPED busy");done();return}
   val photos=try{WallpaperProbeSurfaces.snapshot()}catch(e:Exception){record("session=$session stage=$stage UNAVAILABLE ${e.message}");done();return}
   val base=if(underPresentation)GlassFrames.probeExclusions() else emptyArray()
@@ -23,6 +24,7 @@ internal object WallpaperVisibilityProbe {
    val started=SystemClock.elapsedRealtime();val frames=ArrayList<GlassFrame>()
    val result=try{
     for(exclusions in listOf(base,base+photos,base)){
+     if(!DiagnosticWindow.active())error("Recording ended")
      if(SystemClock.elapsedRealtime()-started>1500)error("probe time bound exceeded")
      val p=Parcel.obtain();val r=Parcel.obtain()
      try{p.writeInterfaceToken(GlassCapture.TOKEN);p.writeInt(exclusions.size);exclusions.forEach{p.writeTypedObject(it,0)};p.writeInt(display);p.writeInt(task);p.writeString(physical)

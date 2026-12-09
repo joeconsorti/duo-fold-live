@@ -24,20 +24,32 @@ final class PersistentFoldJournal implements AutoCloseable {
  private boolean dirty;
  private volatile boolean closed;
  private final int segmentBytes;
+ private final boolean scheduled;
+ private boolean pendingFlush;
 
  PersistentFoldJournal(File root,String id,Supplier<String> identity){this(root,id,identity,SEGMENT_BYTES,true);}
  PersistentFoldJournal(File root,String id,Supplier<String> identity,int segmentBytes,boolean scheduled){
   if(!id.matches("[a-zA-Z0-9_-]+")||segmentBytes<128)throw new IllegalArgumentException();
   this.root=root;this.id=id;this.identity=identity;this.segmentBytes=segmentBytes;
   writer=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"duo-fold-journal");t.setDaemon(true);return t;});
-  if(scheduled)writer.scheduleWithFixedDelay(this::drain,0,250,TimeUnit.MILLISECONDS);
+  this.scheduled=scheduled;
+ }
+ // Disarmed and idle journals have no recurring timer. A final drain syncs the tail.
+ private synchronized void scheduleFlush(){
+  if(!scheduled||closed||pendingFlush)return;
+  pendingFlush=true;
+  writer.schedule(()->{
+   synchronized(this){pendingFlush=false;}
+   drain();
+   synchronized(files){if(dirty)scheduleFlush();}
+  },250,TimeUnit.MILLISECONDS);
  }
  synchronized void append(String row){
   if(closed)return;
   if(queue.size()==QUEUE_LIMIT){queue.removeFirst();dropped++;totalDropped++;}
-  queue.addLast(clean(row,3000));
+  queue.addLast(clean(row,3000));scheduleFlush();
  }
- synchronized void recovery(String text){if(!closed)pendingRecovery=clean(text,96*1024,false);}
+ synchronized void recovery(String text){if(!closed){pendingRecovery=clean(text,96*1024,false);scheduleFlush();}}
  synchronized int queued(){return queue.size();}
  synchronized long dropped(){return totalDropped;}
  String report(){return "Restart-persistent metadata: "+status+"; queueDropped="+dropped()+" writeFailures="+writeFailures+" uncertainRows="+uncertainRows+

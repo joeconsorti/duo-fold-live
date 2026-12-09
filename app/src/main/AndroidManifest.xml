@@ -42,10 +42,6 @@
   </service>
   <activity android:name="org.duofold.live.wallpaperlayer.WallpaperActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"/>
 
-  <activity android:name=".experimental.b8.MainActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:resizeableActivity="true"/>
-  <activity android:name=".experimental.b8.LiveTargetsActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:resizeableActivity="true"/>
-  <activity android:name=".experimental.b8.TaskProbeActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" android:taskAffinity="${applicationId}.b8.taskprobe" android:launchMode="singleTask" android:resizeableActivity="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"/>
-  <service android:name=".experimental.b8.RecorderService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated bounded display handoff experiments and local diagnostic recording"/></service>
  </application>
  <instrumentation android:name="org.duofold.live.wallpaperlayer.PhotoInstrumentation" android:targetPackage="${applicationId}" android:functionalTest="true" android:label="Custom wallpaper host"/>
 </manifest>

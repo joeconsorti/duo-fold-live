@@ -1,28 +1,57 @@
 package org.duofold.live;
 
-import java.util.LinkedHashMap;
-
-/** Main-thread pacing only. Latch permits the next draw; completion supplies
- * presentation evidence; neither event authorizes reuse of a GPU buffer. */
+/** Main-thread pacing. Two outstanding presentations may overlap, with only one GPU draw at once. */
 final class B8FramePipeline {
- private final LinkedHashMap<Long,Long> outstanding=new LinkedHashMap<>();
- private long serial,drawing,lastCompleted;
- private int peak;
- boolean canBegin(){return drawing==0&&outstanding.size()<2;}
- long begin(long now){
-  if(!canBegin())throw new IllegalStateException("Frame pipeline full");
-  drawing=++serial;outstanding.put(drawing,now);peak=Math.max(peak,outstanding.size());return drawing;
- }
- void latched(long ticket){if(drawing==ticket)drawing=0;}
- boolean complete(long ticket){
-  if(outstanding.remove(ticket)==null)return false;
-  latched(ticket);
-  if(ticket<=lastCompleted)return false;
-  lastCompleted=ticket;return true;
- }
- void discard(long ticket){outstanding.remove(ticket);latched(ticket);}
- boolean contains(long ticket){return outstanding.containsKey(ticket);}
- boolean pending(){return !outstanding.isEmpty();}
- long oldestAge(long now){return outstanding.isEmpty()?0:Math.max(0,now-outstanding.values().iterator().next());}
- String report(){return "inFlight="+outstanding.size()+" peakInFlight="+peak+" limit=2; latch-paced, release-fence buffer reuse";}
+    private static final int LIMIT = 2;
+    private final long[] tickets = new long[LIMIT];
+    private final long[] startedAt = new long[LIMIT];
+    private long serial, drawing, lastCompleted;
+    private int count, peak;
+    private boolean waitingForBuffer;
+
+    boolean canBegin() { return !waitingForBuffer && drawing == 0 && count < LIMIT; }
+    void awaitBuffer() { waitingForBuffer = true; }
+    void bufferAvailable() { waitingForBuffer = false; }
+
+    long begin(long now) {
+        if (!canBegin()) throw new IllegalStateException("Frame pipeline full");
+        drawing = ++serial;
+        tickets[count] = drawing;
+        startedAt[count++] = now;
+        peak = Math.max(peak, count);
+        return drawing;
+    }
+
+    void submitted(long ticket) { if (drawing == ticket) drawing = 0; }
+    void latched(long ticket) { submitted(ticket); }
+
+    private int indexOf(long ticket) {
+        for (int i = 0; i < count; i++) if (tickets[i] == ticket) return i;
+        return -1;
+    }
+
+    private boolean retire(long ticket) {
+        int index = indexOf(ticket);
+        if (index < 0) return false;
+        // Keep the older outstanding frame in slot zero for the watchdog.
+        count--;
+        tickets[index] = tickets[count];
+        startedAt[index] = startedAt[count];
+        submitted(ticket);
+        return true;
+    }
+
+    boolean complete(long ticket) {
+        if (!retire(ticket) || ticket <= lastCompleted) return false;
+        lastCompleted = ticket;
+        return true;
+    }
+    void discard(long ticket) { retire(ticket); }
+    boolean contains(long ticket) { return indexOf(ticket) >= 0; }
+    boolean pending() { return count != 0; }
+    long oldestAge(long now) { return pending() ? Math.max(0, now - startedAt[0]) : 0; }
+    String report() {
+        return "inFlight="+count+" peakInFlight="+peak+" limit="+LIMIT+" waitingForBuffer="+waitingForBuffer
+                +"; submission-paced at vsync, release-fence buffer reuse";
+    }
 }

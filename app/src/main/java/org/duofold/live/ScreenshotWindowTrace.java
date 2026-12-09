@@ -15,8 +15,10 @@ final class ScreenshotWindowTrace {
   }catch(Exception e){return "Display mapping unavailable: "+e.getClass().getSimpleName();}
  }
  void capture(String phase){
-  long requested=SystemClock.elapsedRealtime();
+  if(!DiagnosticWindow.active())return;
+  long requested=SystemClock.elapsedRealtime(),deadline=DiagnosticWindow.deadline();
   try{worker.execute(()->{
+   if(DiagnosticWindow.deadline()!=deadline||!DiagnosticWindow.active())return;
    StringBuilder out=new StringBuilder("Window snapshot ").append(phase).append(" requested=").append(requested).append(" started=").append(SystemClock.elapsedRealtime()).append("\n");
    String mappingBefore=displays();
    java.lang.Process process=null;

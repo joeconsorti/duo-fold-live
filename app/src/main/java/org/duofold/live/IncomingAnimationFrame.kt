@@ -18,7 +18,7 @@ internal object IncomingAnimationFrame {
  private var remapNote="No retained incoming frame"
  fun retainedFor(display:android.view.Display?,width:Int,height:Int):GlassFrame? {
   val f=remapFrame ?: return null
-  val id=runCatching{android.view.Display::class.java.getMethod("getUniqueId").invoke(display).toString()}.getOrDefault("")
+  val id=if(peerCapture)PanelIdentity.identity(display) else runCatching{android.view.Display::class.java.getMethod("getUniqueId").invoke(display).toString()}.getOrDefault("")
   return f.takeIf{display!=null && RemapFramePolicy.matches(physical,id,f.width,f.height,width,height,f.rotation,display.rotation,remapStarted,android.os.SystemClock.elapsedRealtime())}
  }
  private fun endRemap(reason:String){
@@ -31,7 +31,11 @@ internal object IncomingAnimationFrame {
  private var retryAt=0L
  private var physical=""
  private var verifiedThisSession=false
- private var cleanStamp=0L
+ @Volatile private var cleanStamp=0L
+ @Volatile private var peerCapture=false
+ @Volatile private var nativeReadySession=0L
+ @JvmStatic fun peerLandingReady()=nativeReadySession
+ fun streamDisplay()=if(peerCapture && cleanStamp==0L)0 else captureDisplay
  private var capturing=false
  private var updates=0
  private var lastStamp=0L
@@ -39,16 +43,21 @@ internal object IncomingAnimationFrame {
  @JvmStatic fun report()="$status\nLast incoming session: $lastSession\n$remapNote"
  @JvmStatic fun clear(){
   if(session>0L)lastSession="session=$session; physical=$physical; live updates=$updates; exact app verified during session=$verifiedThisSession; last status=$status"
-  endRemap("cleared");generation++;session=0L;physical="";frame=null;pending=false;retryAt=0L;cleanStamp=0L;verifiedThisSession=false;updates=0;lastStamp=0L;releaseCapture();status="Incoming animation idle"
+  endRemap("cleared");nativeReadySession=0L;generation++;session=0L;physical="";frame=null;pending=false;retryAt=0L;cleanStamp=0L;verifiedThisSession=false;updates=0;lastStamp=0L;releaseCapture();status="Incoming animation idle"
  }
+ @JvmStatic fun leaveRoute(){clear();peerCapture=false}
  private fun releaseCapture(){if(capturing){capturing=false;GlassFrames.release()}}
  @JvmStatic fun update(context:Context,info:Bundle?,fresh:Boolean,allowed:Boolean){
   val prefs=context.getSharedPreferences("standalone",0)
   if(prefs.getBoolean("screenshot_native_test",false)&&prefs.getBoolean("dual",false)){if(session!=0L)clear();status="Screenshot test: incoming app renders natively; continuous capture disabled";return}
-  val next=info?.getLong("session")?:0L
-  val valid=fresh&&allowed&&prefs.getBoolean("enabled",false)&&prefs.getBoolean("dual",false)&&prefs.getBoolean("screenshot_camera_startup",false)&&info?.getBoolean("active")==true&&next>0L&&context.getSystemService(PowerManager::class.java).isInteractive&&!context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+  val peer=FoldingModeSettings.selectedLiveV3(RuntimeSettings.get(context))
+  peerCapture=peer
+  // V3 verifies the selected native window on D0 after the physical role and geometry settle.
+  val next=info?.getLong(if(peer)"verifyWindowAt" else "session")?:0L
+  val valid=fresh&&allowed&&prefs.getBoolean("enabled",false)&&(peer || (prefs.getBoolean("dual",false)&&prefs.getBoolean("screenshot_camera_startup",false)))&&info?.getBoolean("active")==true&&next>0L&&context.getSystemService(PowerManager::class.java).isInteractive&&!context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
   val targetDisplay=info?.getInt("display",1)?:1
   val target=info?.getString("physical")?:""
+  if(!valid && session==0L)return
   if(!valid||next!=session||target!=physical){
    clear()
    captureDisplay=targetDisplay
@@ -69,6 +78,19 @@ internal object IncomingAnimationFrame {
     val started=remapStarted
     main.postDelayed({if(remapStarted==started)endRemap("expired")},1000)
    }else{remapNote="Incoming remap frame unavailable: no fresh verified D1 frame";RecoveryLog.add(remapNote)}
+  }
+  if(peer && targetDisplay==0 && info!=null){
+   // Acknowledge only the current physical mapping and the selected app's native D0 window.
+   if(info.getBoolean("checkLanding") && nativeReadySession!=next && !pending && SystemClock.elapsedRealtime()>=retryAt){
+    pending=true;val epoch=generation
+    GlassFrames.incomingReady(info.getInt("task"),target,info.getInt("width"),info.getInt("height")){drawn,_->
+     if(epoch==generation){
+      pending=false;retryAt=SystemClock.elapsedRealtime()+80L
+      if(drawn){nativeReadySession=next;LiveAngles.handoffReady()}
+     }
+    }
+   }
+   return
   }
   if(info?.getBoolean("routed")!=true){
    if(capturing||pending||cleanStamp>0L){generation++;pending=false;cleanStamp=0L;frame=null;releaseCapture()}
@@ -94,7 +116,7 @@ internal object IncomingAnimationFrame {
   GlassFrames.incoming(task,target,captureDisplay){captured,note->
    if(epoch!=generation)return@incoming
    pending=false
-   if(captured!=null&&captured.physicalId==physical){
+   if(captured!=null&&captured.physicalId==physical && (!peer || (captured.displayId==captureDisplay && captured.width==info.getInt("width") && captured.height==info.getInt("height")))){
     endRemap("replaced by verified capture");verifiedThisSession=true;cleanStamp=captured.stamp;frame=captured
     GlassFrames.configure(context)
     if(!capturing){capturing=true;GlassFrames.acquire()}

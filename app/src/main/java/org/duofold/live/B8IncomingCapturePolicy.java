@@ -23,6 +23,17 @@ final class B8IncomingCapturePolicy {
   return (home&&settling||fadedApp)&&elapsed(now)<1200?50:normal;
  }
  int attempts(){return attempts;}
+ long nextEmptyRetryAt(boolean home,String reason,long requestedAt,long receivedAt){
+  long delay=emptyRetryDelayMs(home,reason,receivedAt);
+  // Count guarded capture work toward the 50ms start-to-start cadence during
+  // an ordinary app fade, instead of adding 50ms after every rejected result.
+  // One request stays in flight; the 1200ms fast-retry bound and pixel guards
+  // remain unchanged. Faded content never becomes acceptable through timeout.
+  if(!home&&reason!=null&&reason.contains("APP_CAPTURE_FADED")&&elapsed(receivedAt)<1200
+      &&requestedAt>=started&&requestedAt<=receivedAt)
+   return Math.max(receivedAt,requestedAt+delay);
+  return receivedAt+delay;
+ }
  long elapsed(long now){return Math.max(0,now-started);}
  long retryDelayMs(){return attempts==1?50:150;}
  String evaluate(int darkSamples,long now){

@@ -32,7 +32,7 @@ class WallpaperTestActivity:Activity(){
   text("After applying: return Home, slowly fold/unfold, then sleep and unlock on each display. Return here and copy the report. A successful test needs changing, fresh angles on Home—not merely a working preview.")
   status=TextView(this);box.addView(status)
   button("Copy test report"){
-   val report=status.text.toString()+"\n"+(StandaloneService.instance?.report(includeHealthHistory=false)?:"Overlay disconnected")
+   val report=status.text.toString()+"\n"+PassiveStatus.report(this)
    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Wallpaper test",report))
    Toast.makeText(this,"Test report copied",Toast.LENGTH_SHORT).show()
   }

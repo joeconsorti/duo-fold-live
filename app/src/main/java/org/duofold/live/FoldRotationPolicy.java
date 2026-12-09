@@ -1,6 +1,10 @@
 package org.duofold.live;
 /** Animation-owned rotation hold; a resumed animation can re-arm at any partial angle. */
 final class FoldRotationPolicy {
+ static boolean departureInputAlive(boolean acquired,boolean fresh,long sample,long heartbeat,long now){
+  if(fresh&&now>=heartbeat&&now-heartbeat<1000)return true;
+  return acquired&&sample>0&&now>=sample&&now-sample<=2000&&now>=heartbeat&&now-heartbeat<=2500;
+ }
  private boolean holding;
  private long staleAt=-1;
  static boolean animationEnabled(boolean enabled,boolean unlocked,boolean allowed,

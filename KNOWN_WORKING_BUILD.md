@@ -1,4 +1,8 @@
-# Current public promotion — 3.6.0
+# Current public promotion — 3.6.1
+
+The GitHub edition promotes the Alpha 66 Live Screen V2 runtime to public package `org.duofold.live` under tag `v3.6.1`. It uses the same signing identity as 3.6.0. The previous public release remains tagged [v3.6.0](https://github.com/joeconsorti/duo-fold-live/releases/tag/v3.6.0). See the [3.6.1 release notes](docs/3.6.1-CHANGELOG.md) for verification details.
+
+# Previous public promotion — 3.6.0
 
 Owner approved alpha.111 for the public stable release on 2026-11-11. Version `3.6.0-reconstructed` (versionCode at least 1366), tag `v3.6.0`, public package `org.duofold.live`. Runtime matches alpha.111 (`8bc14e2828210ca8fa9cccb78d438a9eec9e19eb`) exactly: the added preview darkening is removed, and existing frost, animation, handoff, jitter and rotation-recovery behavior is retained. Public signing must match v3.5.8/v3.5.9. See `docs/3.6.0-reconstructed-CHANGELOG.md`. User-reported rotation recovery in issue #30 is not a universal device/firmware verification.
 

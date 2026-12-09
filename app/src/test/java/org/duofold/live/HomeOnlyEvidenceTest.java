@@ -50,6 +50,12 @@ public class HomeOnlyEvidenceTest {
   assertTrue(FoldImageBudget.inner(2448,1848));assertTrue(FoldImageBudget.inner(1848,2448));
   assertFalse(FoldImageBudget.inner(1248,1972));assertFalse(FoldImageBudget.inner(1972,1248));assertFalse(FoldImageBudget.inner(0,0));
  }
+ @Test public void flashWindowStartsOnOutgoingAndKeepsDestinationSamples(){
+  for(int i=0;i<8;i++){
+   assertEquals(i%2==0?"V2_OUTGOING":"V2_DESTINATION",FoldImageBudget.startupStage(true,i));
+   assertEquals("V2_DESTINATION",FoldImageBudget.startupStage(false,i));
+  }
+ }
  public static class WindowConfiguration {public int type=2,mode=1;public int getActivityType(){return type;}public int getWindowingMode(){return mode;}}
  public static class Configuration {public WindowConfiguration windowConfiguration=new WindowConfiguration();}
  public static class Root {public Configuration configuration=new Configuration();public int displayId=0,userId=0;public Object topActivity="launcher/Home";}

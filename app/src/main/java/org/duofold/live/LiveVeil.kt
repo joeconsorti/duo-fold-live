@@ -16,7 +16,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun DuoLiveShade(host: StandaloneFoldHost, intensity: Float, innerPanel: Boolean? = null, frozenFrame:GlassFrame? = null, reflectedCover:Boolean = false, opaqueContent:Boolean = false, liveFrame:GlassFrame? = null) {
     val routePrefs=LocalContext.current.getSharedPreferences("standalone",0)
-    if(frozenFrame==null&&!reflectedCover&&routePrefs.getBoolean("live_b8_enabled",false)&&routePrefs.getBoolean("b8_snapshot_test",false)&&!routePrefs.getBoolean("dual",false)){
+    if(frozenFrame==null&&!reflectedCover&&FoldingModeSettings.coordinatedSnapshots(RuntimeSettings.get(LocalContext.current))){
         androidx.compose.ui.viewinterop.AndroidView(factory={CaptureExclusionSurface(it)},modifier=androidx.compose.ui.Modifier.fillMaxSize())
         return
     }
@@ -34,6 +34,7 @@ internal fun DuoLiveShade(host: StandaloneFoldHost, intensity: Float, innerPanel
     var amount by remember { mutableFloatStateOf(0f) }
     val expanded=innerPanel ?: LocalConfiguration.current.isRegular()
     val motionPrefs=LocalContext.current.getSharedPreferences("standalone",0)
+    val liveV2=FoldingModeSettings.standaloneLiveV2(RuntimeSettings.get(LocalContext.current))
     val openThreshold=LocalContext.current.getSharedPreferences("standalone",0).getFloat("open_threshold",172f)
     val smoothingMs=FrameSmoothing.sanitize(LocalContext.current.getSharedPreferences("standalone",0).getFloat("smoothing_ms",FrameSmoothing.DEFAULT_MS))
     val rotation=LocalView.current.display?.rotation ?: Surface.ROTATION_0
@@ -44,15 +45,24 @@ internal fun DuoLiveShade(host: StandaloneFoldHost, intensity: Float, innerPanel
         LiveAngles.add(listener)
         onDispose { LiveAngles.remove(listener) }
     }
-    LaunchedEffect(lifecycle){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+    val atEndpoint=liveV2 && (angle<=0f || angle>=FoldThreshold.sanitize(openThreshold))
+    LaunchedEffect(lifecycle,liveV2,atEndpoint){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
         var previous=0L
         while(true){
             val fresh=LiveAngles.fresh() && angle.isFinite()
+            if(!fresh && liveV2 && LiveAngles.effectAllowed && LiveAngles.poseAvailable()){
+                // Keep the composition at its last pose. New samples resume the same animation.
+                previous=0L;delay(16);continue
+            }
             if(!fresh || !LiveAngles.effectAllowed){amount=0f;visualAngle=Float.NaN;previous=0L;delay(30);continue}
+            if(atEndpoint && previous!=0L && amount<=.0001f && !MotionGlass.returning()){
+                // A departure changes the effect key immediately, including a quick reversal.
+                delay(120);continue
+            }
             withFrameNanos { now ->
-                val dt=if(previous==0L)8.33f else ((now-previous)/1_000_000f).coerceIn(1f,50f)
+                val dt=if(previous==0L)8.33f else (now-previous)/1_000_000f
                 previous=now
-                visualAngle=FrameSmoothing.step(visualAngle,angle,dt,smoothingMs)
+                visualAngle=if(liveV2)FrameSmoothing.liveStep(visualAngle,angle,dt,smoothingMs) else FrameSmoothing.step(visualAngle,angle,dt,smoothingMs)
                 val unwind=LiveAngles.pauseFraction()
                 val pose=HingePausePolicy.pose(visualAngle,latestExpanded,openThreshold,unwind)
                 amount=if(unwind==0f&&latestExpanded && frozenFrame==null && !motionPrefs.getBoolean("dual",false))MotionGlass.innerAmount(DuoShadeCurve.progress(visualAngle,true,openThreshold),angle>=FoldThreshold.sanitize(openThreshold))

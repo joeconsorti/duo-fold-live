@@ -26,13 +26,10 @@ import android.view.WindowManager;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.Set;
 import java.util.function.Consumer;
 import org.duofold.live.BuiltInPanel;
+import org.duofold.live.FoldDiagnostics;
 import org.duofold.live.wallpaperlayer.LayerHost;
 import org.duofold.live.wallpaperlayer.PanelPhotos;
 
@@ -42,7 +39,6 @@ public class LayerHost extends Binder {
     PanelPhotos album;
     Bitmap bitmap;
     Context context;
-    volatile String details;
     final DisplayManager.DisplayListener displayListener;
     DisplayManager displayManager;
     volatile String failureTrace;
@@ -64,6 +60,112 @@ public class LayerHost extends Binder {
     volatile long until;
     boolean useNative;
     int windowAdds;
+    private final AppHandoffPhoto appPhoto = new AppHandoffPhoto();
+    private final Runnable photoExpiry = this::applyAppPhoto;
+    private long scheduledPhotoExpiry;
+    private boolean photoHidden;
+    boolean secondaryParked;
+
+    private static String physical(Display display) throws ReflectiveOperationException {
+        if (!BuiltInPanel.accepts(display)) return null;
+        return PhotoDisplay.physical(display);
+    }
+
+    void reconcileSettledPanel() {
+        boolean park = false;
+        SettledPhotoPanels signal = WallpaperProbeSurfaces.settled;
+        if (signal != null && displayManager != null) {
+            android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+            KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+            if (power.isInteractive() && !keyguard.isKeyguardLocked()) {
+                try {
+                    Display primary = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+                    park = primary != null && primary.getState() == Display.STATE_ON &&
+                            signal.matches(physical(primary), physical(displayManager.getDisplay(1)));
+                } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                    // A logical display ID alone cannot establish which physical panel to park.
+                }
+            }
+        }
+        if (secondaryParked == park) return;
+        secondaryParked = park;
+        if (nativePhoto != null) nativePhoto.setSecondaryParked(park);
+        if (homePhoto != null) homePhoto.setSecondaryParked(park);
+        Panel secondary = panels.get(1);
+        if (secondary != null) {
+            setWindowAlpha(secondary);
+            secondary.view.setVisibility(park ? View.INVISIBLE : View.VISIBLE);
+        }
+        trace("Settled secondary photo " + (park ? "parked" : "released"));
+    }
+
+
+    void settledPanelsChanged() {
+        boolean wasParked = secondaryParked;
+        reconcileSettledPanel();
+        if (wasParked && !secondaryParked && !panels.containsKey(1)) displayChanged();
+    }
+
+    void appForeground(boolean opaque, long when) {
+        appPhoto.foreground(opaque, when);
+        applyAppPhoto();
+    }
+
+    void uncertainForeground(long when) {
+        appPhoto.unknown(when);
+    }
+
+    void settingsDeparted() {
+        appPhoto.leftSettingsWindow();
+        if (running) applyAppPhoto();
+    }
+
+    void appHandoff(long leg, long until, boolean previewReady) {
+        long now = SystemClock.elapsedRealtime();
+        String evidence = appPhoto.newLeg(leg, now) ? WallpaperProbeSurfaces.settingsEvidence() : "";
+        boolean local = WallpaperProbeSurfaces.FOCUSED_SETTINGS.equals(evidence);
+        boolean started = appPhoto.motion(leg, until, now, local, previewReady);
+        applyAppPhoto();
+        if (started)
+            FoldDiagnostics.event("APP_HANDOFF_PHOTO", (photoHidden ? "withdrawn" : "retained") +
+                    " at motion start leg=" + leg + " localWindow=" + evidence);
+    }
+
+    String backdropState() {
+        if (nativePhoto == null && panels.isEmpty()) return "no photo layer";
+        return photoHidden ? "hide" : "show";
+    }
+
+    private void applyAppPhoto() {
+        long now = SystemClock.elapsedRealtime();
+        long until = appPhoto.hiddenUntil(now);
+        boolean hide = until > now;
+        if (hide != photoHidden) {
+            photoHidden = hide;
+            if (nativePhoto != null) nativePhoto.setBackdropVisible(!hide);
+            for (Panel panel : panels.values()) setWindowAlpha(panel);
+            org.duofold.live.B8Presentation.backdropRequest(!hide);
+            FoldDiagnostics.event("APP_HANDOFF_PHOTO", hide ? "withdrawal requested" : "restoration requested");
+        }
+        if (scheduledPhotoExpiry != until) {
+            main.removeCallbacks(photoExpiry);
+            scheduledPhotoExpiry = until;
+            if (hide) main.postDelayed(photoExpiry, until - now);
+        }
+    }
+
+    private void setWindowAlpha(Panel panel) {
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) panel.view.getLayoutParams();
+        float alpha = photoHidden || secondaryParked && panels.get(1) == panel ? 0f : 1f;
+        if (lp == null || lp.alpha == alpha) return;
+        float previous = lp.alpha;
+        lp.alpha = alpha;
+        try {
+            panel.wm.updateViewLayout(panel.view, lp);
+        } catch (IllegalArgumentException | SecurityException unavailable) {
+            lp.alpha = previous;
+        }
+    }
 
     void displayChanged() {
         if (this.running) {
@@ -77,6 +179,7 @@ public class LayerHost extends Binder {
     }
 
     void trace(String event) {
+        if (!org.duofold.live.DiagnosticWindow.active()) return;
         WakePreparationTest.record(event);
         this.journal.phase(event);
         if (this.transitionSink != null) {
@@ -88,7 +191,6 @@ public class LayerHost extends Binder {
         this.main = new Handler(Looper.getMainLooper());
         this.panels = new HashMap<>();
         this.state = "Idle";
-        this.details = "";
         this.operation = "Idle";
         this.failureTrace = "";
         this.journal = new ProbeJournal();
@@ -233,7 +335,6 @@ public class LayerHost extends Binder {
                 }
                 this.until = 0L;
                 this.running = true;
-                this.details = "";
                 this.state = "Custom wallpaper running — no time limit";
                 this.journal.phase("Start retained wallpaper windows");
                 this.windowAdds = 0;
@@ -276,6 +377,8 @@ public class LayerHost extends Binder {
                 }
             });
             candidate.album = this.album;
+            candidate.setBackdropVisible(!photoHidden);
+            candidate.setSecondaryParked(secondaryParked);
             candidate.start(this.bitmap);
             this.nativePhoto = candidate;
             this.nativeStatus = "Native compositor + retained wallpaper windows (below apps)";
@@ -310,6 +413,10 @@ public class LayerHost extends Binder {
 
     void screenEvent(String action) {
         if (this.running) {
+            WallpaperProbeSurfaces.settledPanels(null, null);
+            long now = SystemClock.elapsedRealtime();
+            appPhoto.motion(0, 0, now);
+            appForeground(false, now);
             KeyguardManager keyguard = (KeyguardManager) this.context.getSystemService(KeyguardManager.class);
             trace("Screen event " + action + "; keyguardLocked=" + keyguard.isKeyguardLocked() + "; photo windows=" + this.panels.size() + "; native photo=" + (this.nativePhoto != null) + "; Home bridge=" + (this.homePhoto != null) + "; pre-unlock test=" + WakePreparationTest.enabled(this.context));
             if (this.homePhoto != null) {
@@ -344,7 +451,7 @@ public class LayerHost extends Binder {
             this.homePhoto.refreshGeometry();
         }
         for (Panel panel : this.panels.values()) {
-            panel.view.invalidate();
+            if (!secondaryParked || panels.get(1) != panel) panel.view.invalidate();
         }
         if (old != null) {
             old.close();
@@ -364,7 +471,7 @@ public class LayerHost extends Binder {
             }
         }
         for (Panel panel : this.panels.values()) {
-            panel.view.invalidate();
+            if (!secondaryParked || panels.get(1) != panel) panel.view.invalidate();
         }
     }
 
@@ -390,96 +497,59 @@ public class LayerHost extends Binder {
     }
 
     void refresh() {
-        DisplayManager dm;
-        Display[] displayArr;
-        int i;
-        if (this.homePhoto != null) {
-            this.homePhoto.refreshGeometry();
-        }
-        if (this.nativePhoto != null) {
-            this.nativePhoto.refreshDisplays();
-        }
-        this.operation = "Enumerate displays";
-        DisplayManager dm2 = (DisplayManager) this.context.getSystemService(Context.DISPLAY_SERVICE);
-        Set<Integer> keep = new HashSet<>();
-        Display[] displays = dm2.getDisplays();
-        int length = displays.length;
-        int i2 = 0;
-        while (i2 < length) {
-            Display d = displays[i2];
-            if (d.getDisplayId() != 0 && d.getDisplayId() != 1) {
-                dm = dm2;
-                displayArr = displays;
-                i = length;
-            } else if (d.isValid()) {
-                Display.Mode mode = d.getMode();
-                Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight());
-                Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight());
-                if (BuiltInPanel.accepts(d)) {
-                    int id = d.getDisplayId();
-                    keep.add(Integer.valueOf(id));
-                    String key = mode.getPhysicalWidth() + "x" + mode.getPhysicalHeight() + "/" + d.getRotation();
-                    Panel old = this.panels.get(Integer.valueOf(id));
-                    if (old != null) {
-                        if (old.key.equals(key)) {
-                            dm = dm2;
-                        } else {
-                            old.key = key;
-                            this.retainedChanges++;
-                            old.view.requestLayout();
-                            old.view.invalidate();
-                            dm = dm2;
-                            trace("Retained photo window on display " + id + " (" + key + ")");
-                        }
-                        displayArr = displays;
-                        i = length;
-                    } else {
-                        dm = dm2;
-                        this.operation = "Create photo window context on display " + id;
-                        displayArr = displays;
-                        this.journal.phase("Create photo window context on display " + id + " (" + key + ")");
-                        Context wc = this.context.createDisplayContext(d).createWindowContext(this.type, null);
-                        WindowManager wm = (WindowManager) wc.getSystemService(Context.WINDOW_SERVICE);
-                        View view = new AnonymousClass3(wc, id);
-                        view.setImportantForAccessibility(4);
-                        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1, this.type, 18350360, -1);
-                        lp.packageName = this.context.getPackageName();
-                        lp.setTitle("Duo persistent wallpaper photo");
-                        lp.windowAnimations = 0;
-                        lp.rotationAnimation = 3;
-                        lp.setFitInsetsTypes(0);
-                        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                        this.operation = "Attach photo window on display " + id;
-                        i = length;
-                        this.journal.phase("Attach photo window on display " + id);
-                        wm.addView(view, lp);
-                        this.windowAdds++;
-                        this.journal.phase("Attached display " + id);
-                        this.panels.put(Integer.valueOf(id), new Panel(wm, view, key));
-                    }
-                } else {
-                    dm = dm2;
-                    displayArr = displays;
-                    i = length;
-                }
-            } else {
-                dm = dm2;
-                displayArr = displays;
-                i = length;
+        reconcileSettledPanel();
+        if (homePhoto != null) homePhoto.refreshGeometry();
+        if (nativePhoto != null) nativePhoto.refreshDisplays();
+        this.operation = "Inspect built-in displays";
+        refreshWindow(Display.DEFAULT_DISPLAY);
+        refreshWindow(1);
+    }
+
+    private void refreshWindow(int id) {
+        if (id == 1 && secondaryParked) return;
+        Display display = displayManager.getDisplay(id);
+        Panel old = panels.get(id);
+        if (!BuiltInPanel.accepts(display)) {
+            if (old != null) {
+                panels.remove(id);
+                old.remove();
             }
-            i2++;
-            dm2 = dm;
-            displays = displayArr;
-            length = i;
+            return;
         }
-        Iterator it = new ArrayList(this.panels.keySet()).iterator();
-        while (it.hasNext()) {
-            Integer id2 = (Integer) it.next();
-            if (!keep.contains(id2)) {
-                this.panels.remove(id2).remove();
-            }
+        Display.Mode mode = display.getMode();
+        int width = mode.getPhysicalWidth(), height = mode.getPhysicalHeight(), rotation = display.getRotation();
+        if (old != null) {
+            setWindowAlpha(old);
+            if (old.width == width && old.height == height && old.rotation == rotation) return;
+            old.width = width;
+            old.height = height;
+            old.rotation = rotation;
+            retainedChanges++;
+            old.view.requestLayout();
+            old.view.invalidate();
+            trace("Retained photo window on display " + id + " (" + width + "x" + height + "/" + rotation + ")");
+            return;
         }
-        this.details = "Window type " + this.type + "; attached panels " + this.panels.keySet() + ". Attachment does not prove correct visual placement.";
+        operation = "Create photo window context on display " + id;
+        journal.phase(operation);
+        Context wc = context.createDisplayContext(display).createWindowContext(type, null);
+        WindowManager wm = wc.getSystemService(WindowManager.class);
+        View view = new AnonymousClass3(wc, id);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1, type, 18350360, -1);
+        lp.alpha = photoHidden ? 0f : 1f;
+        lp.packageName = context.getPackageName();
+        lp.setTitle("Duo persistent wallpaper photo");
+        lp.windowAnimations = 0;
+        lp.rotationAnimation = 3;
+        lp.setFitInsetsTypes(0);
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        operation = "Attach photo window on display " + id;
+        journal.phase(operation);
+        wm.addView(view, lp);
+        windowAdds++;
+        journal.phase("Attached display " + id);
+        panels.put(id, new Panel(wm, view, width, height, rotation));
     }
 
     /* renamed from: org.duofold.live.wallpaperlayer.LayerHost$3, reason: invalid class name */
@@ -520,7 +590,7 @@ public class LayerHost extends Binder {
 
         /* JADX INFO: Access modifiers changed from: private */
         public /* synthetic */ boolean lambda$onAttachedToWindow$2(final int id) {
-            if (!this.traceNextDraw && getTag() == null) {
+            if ((this.val$id == 1 && secondaryParked) || (!this.traceNextDraw && getTag() == null)) {
                 return true;
             }
             final String reason = getTag() == null ? "attach/resize/visibility" : String.valueOf(getTag());
@@ -576,6 +646,7 @@ public class LayerHost extends Binder {
         @Override // android.view.View
         protected void onDraw(Canvas c) {
             super.onDraw(c);
+            if (this.val$id == 1 && secondaryParked) return;
             PanelPhotos.Photo selected = LayerHost.this.album == null ? null : LayerHost.this.album.forDisplay(getDisplay(), getWidth(), getHeight());
             Bitmap b = selected == null ? LayerHost.this.bitmap : selected.bitmap;
             if (b == null || b.isRecycled()) {
@@ -606,6 +677,12 @@ public class LayerHost extends Binder {
     }
 
     void stop(String message) {
+        main.removeCallbacks(photoExpiry);
+        scheduledPhotoExpiry = 0;
+        appPhoto.motion(0, 0, SystemClock.elapsedRealtime());
+        appPhoto.foreground(false, SystemClock.elapsedRealtime());
+        photoHidden = false;
+        secondaryParked = false;
         if (this.homePhoto != null) {
             this.homePhoto.close();
             this.homePhoto = null;
@@ -633,18 +710,20 @@ public class LayerHost extends Binder {
 
     String report() {
         SystemClock.elapsedRealtime();
-        return "Duo Wallpaper Layer 0.13\n" + Build.MODEL + " / Android " + Build.VERSION.RELEASE + "\n" + this.state + "\n" + this.journal.report() + "\nRenderer: " + (this.nativePhoto != null ? this.nativePhoto.rendererDescription() : this.nativeStatus) + "\nHome transition photo: " + (this.homePhoto == null ? "Unavailable / not started" : this.homePhoto.status + "; " + this.homePhoto.geometryReport()) + "\nCurrent operation: " + this.operation + "\n" + this.failureTrace + "\n" + (this.nativePhoto != null ? "Native surfaces active; retained wallpaper windows=" + this.panels.keySet() : this.details) + "\nDuration: " + (this.running ? "Until disabled or host ends" : "Stopped") + "\nWindow attaches: " + this.windowAdds + "; retained configuration changes: " + this.retainedChanges + "\nRegistered window host UID: " + Process.myUid() + "\nWallpaper diagnostic angle polling: removed; animation reader owns angle acquisition.\nRenderer leaves home wallpaper bindings and physical display states unchanged. Separate lock-photo action is reported by the app.";
+        return "Duo Wallpaper Layer 0.13\n" + Build.MODEL + " / Android " + Build.VERSION.RELEASE + "\n" + this.state + "\n" + this.journal.report() + "\nRenderer: " + (this.nativePhoto != null ? this.nativePhoto.rendererDescription() : this.nativeStatus) + "\nHome transition photo: " + (this.homePhoto == null ? "Unavailable / not started" : this.homePhoto.status + "; " + this.homePhoto.geometryReport()) + "\nCurrent operation: " + this.operation + "\n" + this.failureTrace + "\n" + (this.nativePhoto != null ? "Native surfaces active; retained wallpaper windows=" + this.panels.keySet() : "Window type " + type + "; attached panels " + panels.keySet()) + "\nSettled secondary wallpaper parked: " + secondaryParked + "\nDuration: " + (this.running ? "Until disabled or host ends" : "Stopped") + "\nWindow attaches: " + this.windowAdds + "; retained configuration changes: " + this.retainedChanges + "\nRegistered window host UID: " + Process.myUid() + "\nWallpaper diagnostic angle polling: removed; animation reader owns angle acquisition.\nRenderer leaves home wallpaper bindings and physical display states unchanged. Separate lock-photo action is reported by the app.";
     }
 
     static class Panel {
-        String key;
+        int width, height, rotation;
         final View view;
         final WindowManager wm;
 
-        Panel(WindowManager w, View v, String k) {
+        Panel(WindowManager w, View v, int width, int height, int rotation) {
             this.wm = w;
             this.view = v;
-            this.key = k;
+            this.width = width;
+            this.height = height;
+            this.rotation = rotation;
         }
 
         void remove() {

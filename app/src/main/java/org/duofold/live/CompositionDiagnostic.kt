@@ -17,7 +17,10 @@ internal object CompositionDiagnostic {
  private val main=Handler(Looper.getMainLooper())
  private val worker=Executors.newSingleThreadExecutor()
  private var busy=false
+ @Volatile private var expiresElapsed=0L
+ private var manualUntil=0L
  private var remaining=0
+ private var armedForLiveV2=false
  private var animationPaused=false
  private var episode=0L
  private var attempts=0
@@ -25,37 +28,50 @@ internal object CompositionDiagnostic {
  private val rows=ArrayDeque<String>()
  @Volatile private var generation=0
  internal val fileLock=Any()
+ var captureId=""
+  private set
  private var prefs:SharedPreferences?=null
  private fun initialize(c:Context){
   if(prefs!=null)return
   prefs=c.applicationContext.getSharedPreferences("composition-diagnostic",0)
-  val p=prefs!!
-  if(p.getString("build","")==BuildConfig.VERSION_NAME && System.currentTimeMillis() in p.getLong("armedAt",0)..p.getLong("expiresAt",0)){
-   remaining=p.getInt("remaining",0).coerceIn(0,6)
-   if(remaining>0)record("RESTORED armed request; remaining=$remaining")
-  }
+ }
+ internal fun inWindow()=SystemClock.elapsedRealtime()<expiresElapsed
+ private fun releaseManual(){
+  if(manualUntil==0L)return
+  FoldDiagnostics.endCapture(manualUntil)
+  manualUntil=0L
+ }
+ internal fun legFinished(token:Long){
+  if(token==episode && remaining==0)releaseManual()
  }
  private fun persist(){prefs?.edit()?.putInt("remaining",remaining)?.apply()}
  private fun record(s:String){val row="${SystemClock.elapsedRealtime()} $s";synchronized(rows){rows.addLast(row);while(rows.size>40)rows.removeFirst()};prefs?.edit()?.putString("lastStatus",row)?.apply();RecoveryLog.add("COMPOSITION_EYES $row")}
- fun pauseForAnimation(c:Context,paused:Boolean){initialize(c);val changed=animationPaused!=paused;animationPaused=paused;if(changed&&paused&&remaining>0)record("PAUSED: standard animation + glass is ON; image comparisons require it OFF; fold budget preserved")}
+ fun pauseForAnimation(paused:Boolean){val changed=animationPaused!=paused;animationPaused=paused;if(changed&&paused&&remaining>0)record("PAUSED: standard animation + glass is ON; image comparisons require it OFF; fold budget preserved")}
  fun report()="Composition image diagnostic: remaining folds=$remaining busy=$busy animationPaused=$animationPaused. Captured composition, NOT optical panel proof. Moving captures: full panel at <=320px longest side. Static comparisons: central 80%; secure/skip-screenshot layers may be omitted.\n"+synchronized(rows){rows.joinToString("\n")}+"\n"+FoldImageDiagnostic.report()
- fun arm(c:Context){FoldImageDiagnostic.stop("rearmed");initialize(c);generation++;remaining=6;episode=0;seen.clear()
-  val now=System.currentTimeMillis()
-  prefs!!.edit().putString("build",BuildConfig.VERSION_NAME).putLong("armedAt",now).putLong("expiresAt",now+600_000).putInt("remaining",remaining).apply()
-  record("ARMED next 6 coordinated folds; expires in 10 minutes; images saved locally")
+ fun arm(c:Context,liveV2:Boolean=false,windowMs:Long=0,id:String=""):Int{FoldImageDiagnostic.stop("rearmed");releaseManual();initialize(c);generation++;captureId=id;armedForLiveV2=liveV2;remaining=if(liveV2)2 else 6;episode=0;seen.clear()
+  val duration=if(windowMs>0)windowMs else 600_000L
+  expiresElapsed=SystemClock.elapsedRealtime()+duration
+  if(windowMs==0L){manualUntil=expiresElapsed;FoldDiagnostics.startCapture(c,manualUntil)}
+  prefs!!.edit().putBoolean("liveV2",liveV2).putInt("remaining",remaining).apply()
+  record("ARMED next $remaining transitions; expires in ${if(windowMs>0)windowMs/1000 else 600} seconds; images saved locally")
   animationPaused=Build.VERSION.SDK_INT<35&&c.getSharedPreferences("standalone",0).getBoolean(HandoffVisualPolicy.KEY,false)
   if(animationPaused)record("PAUSED: standard animation + glass is ON; image comparisons require it OFF; fold budget preserved")
+  return generation
  }
- fun active(token:Long)=episode==token&&attempts<4
- fun begin(c:Context,token:Long,sequence:Boolean=false):Boolean {
-  initialize(c);if(token==episode)return false
-  if(System.currentTimeMillis()>prefs!!.getLong("expiresAt",0)){remaining=0;persist()}
+ fun endWindow(epoch:Int,done:()->Unit){
+  if(epoch==generation){expiresElapsed=0L;captureId="";remaining=0;persist();attempts=4;FoldImageDiagnostic.stop("capture window ended")}
+  FoldImageDiagnostic.afterWrites(done)
+ }
+ fun active(token:Long)=episode==token&&attempts<4&&SystemClock.elapsedRealtime()<expiresElapsed
+ fun begin(token:Long,sequence:Boolean=false,liveV2:Boolean=false):Boolean {
+  if(remaining==0 || token==episode || liveV2!=armedForLiveV2)return false
+  if(SystemClock.elapsedRealtime()>=expiresElapsed){remaining=0;return false}
   episode=token;attempts=if(sequence)4 else 0;seen.clear()
-  if(remaining>0){remaining--;persist();record("SESSION $token armed; "+if(sequence)"Both-panel sequence through cleanup +10s" else "at most 4 samples");return true}
-  attempts=4;return false
+  remaining--;persist();record("SESSION $token armed; "+if(sequence)"Both-panel sequence through cleanup +10s" else "at most 4 samples");return true
  }
  internal fun folder(c:Context)=File(c.filesDir,"composition-evidence").apply{mkdirs()}
  fun sample(c:Context,token:Long,task:Int,physical:String,display:Int,frame:GlassFrame,view:SurfaceView,rasterW:Int,rasterH:Int,stage:String,valid:()->Boolean){
+  if(!active(token))return
   val key="$physical:$display:${frame.stamp}"
   if(busy||episode!=token||attempts>=4||key in seen||!valid())return
   seen.add(key);attempts++;busy=true
@@ -92,12 +108,12 @@ internal object CompositionDiagnostic {
    val buffer=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);images["03-rendered-buffer"]=buffer
    PixelCopy.request(view,buffer,firstCopy@{result->
     if(result!=PixelCopy.SUCCESS){finish("INCONCLUSIVE PixelCopy=$result");return@firstCopy}
-    if(epoch!=generation||!valid()){finish("INCONCLUSIVE scene changed during buffer readback");return@firstCopy}
+   if(epoch!=generation||!inWindow()||!valid()){finish("INCONCLUSIVE scene changed or capture ended during buffer readback");return@firstCopy}
     worker.execute{
      var error:String?=null
      try{
       for((name,exclude) in listOf("04-composition-A" to emptyArray<SurfaceControl>(),"05-underlay" to exclusions,"06-underlay-without-photo" to (exclusions+photos),"07-composition-B" to emptyArray<SurfaceControl>())){
-       check(SystemClock.elapsedRealtime()-started<2000){"sample budget exceeded"}
+       check(epoch==generation && inWindow() && SystemClock.elapsedRealtime()-started<2000){"sample budget exceeded or recording ended"}
        val p=Parcel.obtain();val r=Parcel.obtain()
        try{
         p.writeInterfaceToken(GlassCapture.TOKEN);p.writeInt(exclude.size);exclude.forEach{p.writeTypedObject(it,0)};p.writeInt(display);p.writeInt(task);p.writeString(physical)
@@ -114,7 +130,7 @@ internal object CompositionDiagnostic {
      }catch(e:Exception){error=e.message?:e.javaClass.simpleName}
      val failure=error
      main.post{
-      if(failure!=null||epoch!=generation||!valid()||SystemClock.elapsedRealtime()-started>2000){finish("INCONCLUSIVE ${failure?:"scene changed or sample expired"}");return@post}
+      if(failure!=null||epoch!=generation||!inWindow()||!valid()||SystemClock.elapsedRealtime()-started>2000){finish("INCONCLUSIVE ${failure?:"scene changed or sample expired"}");return@post}
       // A second buffer readback detects changes during composition capture.
       val end=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);images["08-rendered-buffer-end"]=end
       try{PixelCopy.request(view,end,endCopy@{code->
@@ -182,7 +198,7 @@ internal object CompositionDiagnostic {
    }
   }
  }
- fun clear(c:Context){FoldImageDiagnostic.stop("cleared",discard=true);initialize(c);generation++;remaining=0;persist();attempts=4;worker.execute{synchronized(fileLock){folder(c).deleteRecursively();File(c.cacheDir,"exports").listFiles()?.filter{it.name.startsWith("Duo-composition-")&&it.extension=="zip"}?.forEach{it.delete()}};main.post{record("CLEARED stored image evidence; capture stopped")}}}
+ fun clear(c:Context){FoldImageDiagnostic.stop("cleared",discard=true);releaseManual();initialize(c);generation++;expiresElapsed=0L;captureId="";remaining=0;persist();attempts=4;worker.execute{synchronized(fileLock){folder(c).deleteRecursively();File(c.cacheDir,"exports").listFiles()?.filter{it.name.startsWith("Duo-composition-")&&it.extension=="zip"}?.forEach{it.delete()}};main.post{record("CLEARED stored image evidence; capture stopped")}}}
  fun archive(c:Context):File=synchronized(fileLock){
   val root=folder(c);val dirs=root.listFiles()?.filter{it.isDirectory&&File(it,"evidence.txt").isFile&&File(it,"evidence.txt").useLines{lines->lines.firstOrNull()=="build=${BuildConfig.VERSION_NAME}"}}?:emptyList()
   val dest=File(c.cacheDir,"exports").apply{mkdirs()};val zip=File(dest,"Duo-composition-${System.currentTimeMillis()}.zip")
@@ -193,7 +209,7 @@ internal object CompositionDiagnostic {
    out.putNextEntry(ZipEntry("README.txt"));out.write("Export build=${BuildConfig.VERSION_NAME}; current-build samples only.\nFold-sequence folders contain numbered physical PNGs, retained source thumbnails, frames.json and review.html with playback and enlarged top/bottom edges. Extract the ZIP before opening review.html. Home and apps alternate physical panels: target 8 total samples/s during animation, 2 total samples/s for up to 10 seconds after cleanup. One capture in flight, no backlog. New folds supersede the previous tail. Slow, OFF, locked, thermal-suppressed or unavailable captures are gaps, not passes. Root fold-timeline.tsv correlates display power, device state, wallpaper replies, shell handoff, readiness and bars; runtime-state.txt keeps additional state. Captures may omit secure/skip-screenshot layers and cannot measure actual light from the panel. Legacy non-direct paths retain four comparisons.\nMoving-scene folders: 01 source and 02/03 physical compositor samples; sequential moving images, no comparison verdict. Missing physical capture is INCONCLUSIVE. Captured app images: review before sharing. 01 source; 02 intended render; 03/08 PixelCopy buffer; 04/07 display composition with NO explicit exclusions; 05 underlay excluding Duo presentation; 06 underlay also excluding registered photo layers. Capture APIs may omit secure/skip-screenshot layers. No optical proof. Observed shield intervals rejected; software phase sampling may miss transitions. Thresholds: central 80%, RGB delta>24 in <=1% and mean max RGB<=6 is a tolerant match, not exact equality.\n".toByteArray());out.closeEntry()
    out.putNextEntry(ZipEntry("fold-timeline.tsv"));out.write(FoldDiagnostics.export().toByteArray());out.closeEntry()
    FoldDiagnostics.archive(out)
-   val runtime=listOf(LiveAngles.latencyReport(),LiveAngles.hingePauseReport,LiveAngles.closedHingeReport,LiveAngles.rotationHold,LiveAngles.bridgeTrace,LiveAngles.screenshotTrace,ClosureDiagnostics.report(),FoldWakeConnection.report(),B8Presentation.report(),AdaptiveResolution.report()).joinToString("\n")
+   val runtime=listOf("Health samples from developer recordings\n"+HealthTrace.report(c),HandoffStartupTrace.report(),LiveAngles.latencyReport(),LiveAngles.hingePauseReport,LiveAngles.closedHingeReport,LiveAngles.rotationHold,LiveAngles.bridgeTrace,LiveAngles.screenshotTrace,ClosureDiagnostics.report(),FoldWakeConnection.report(),B8Presentation.report(),AdaptiveResolution.report()).joinToString("\n")
    out.putNextEntry(ZipEntry("runtime-state.txt"));out.write(("build=${BuildConfig.VERSION_NAME}\n"+runtime).toByteArray());out.closeEntry()
    appendShellEvidence(out)
    dirs.forEach{dir->dir.listFiles()?.filter{it.isFile}?.forEach{f->out.putNextEntry(ZipEntry("${dir.name}/${f.name}"));f.inputStream().use{it.copyTo(out)};out.closeEntry()}}

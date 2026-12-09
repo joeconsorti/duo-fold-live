@@ -2,6 +2,24 @@ package org.duofold.live
 import org.junit.Assert.*
 import org.junit.Test
 class FrameSmoothingTest {
+ @Test fun directPanelsUseFractionalVsyncIntervalsIncludingMissesAndReversals(){
+  for(rate in listOf(120f,90f,60f,30f)){
+   val step=(1_000_000_000.0/rate).toLong()
+   var previous=0L
+   var pose=40f
+   for(index in 1..120){
+    if(index==50)continue // No buffer was available. The next accepted frame keeps both intervals.
+    val vsync=500_000_000L + index*step
+    val delta=FrameSmoothing.frameIntervalMs(previous,vsync,rate)
+    val frames=if(index==51)2 else 1
+    assertEquals(frames*1000f/rate,delta,.0001f)
+    val target=if(index<=60)105f else 30f
+    val next=FrameSmoothing.handoffStep(pose,target,delta,120f,172f)
+    assertTrue(next in minOf(pose,target)..maxOf(pose,target))
+    pose=next;previous=vsync
+   }
+  }
+ }
  @Test fun remapGapUsesElapsedTimeInsteadOfDiscarding116ms(){
   val before=120f;val raw=62f
   val delayed=FrameSmoothing.handoffStep(before,raw,166f,120f,172f)
@@ -40,6 +58,18 @@ class FrameSmoothingTest {
  @Test fun reachesSamePositionAtDifferentRefreshRates(){
   fun run(hz:Int):Float{var a=0f;repeat(hz/5){a=FrameSmoothing.step(a,170f,1000f/hz)};return a}
   assertEquals(run(60),run(120),.02f)
+ }
+ @Test fun liveV2UsesWallTimeAtLowFpsWithoutChangingNormalGlassMotion(){
+  for(ms in listOf(12f,60f,120f)){
+   fun elapsed(vararg times:Float):Float=times.fold(15f){pose,dt->FrameSmoothing.liveStep(pose,147f,dt,ms)}
+   val normal=elapsed(*FloatArray(12){100f/12})
+   val single=elapsed(100f)
+   assertEquals(normal,single,.011f)
+   assertEquals(single,elapsed(50f,50f),.011f)
+   assertEquals(FrameSmoothing.step(15f,147f,16.67f,ms),elapsed(16.67f),.0001f)
+   val reversed=FrameSmoothing.liveStep(single,30f,145f,ms)
+   assertTrue(reversed in 30f..single)
+  }
  }
  @Test fun directionChangesDoNotOvershoot(){var a=100f;repeat(30){a=FrameSmoothing.step(a,20f,8.33f);assertTrue(a in 20f..100f)};val prior=a;a=FrameSmoothing.step(a,150f,8.33f);assertTrue(a in prior..150f)}
  @Test fun initializesWithoutAnimatingFromUnknown(){assertEquals(80f,FrameSmoothing.step(Float.NaN,80f,8f),0f)}

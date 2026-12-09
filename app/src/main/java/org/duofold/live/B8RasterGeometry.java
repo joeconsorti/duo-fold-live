@@ -11,8 +11,11 @@ final class B8RasterGeometry {
   width=w;height=h;rotation=r;
   naturalWidth=(r&1)==0?w:h;naturalHeight=(r&1)==0?h:w;
  }
+ boolean acceptsNativeSize(int w,int h,int r){
+  return r>=0&&r<=3&&w==((r&1)==0?naturalWidth:naturalHeight)&&h==((r&1)==0?naturalHeight:naturalWidth);
+ }
  boolean observe(boolean poweredMapping,int w,int h,int r,long now){
-  if(!poweredMapping||r<0||r>3||w!=((r&1)==0?naturalWidth:naturalHeight)||h!=((r&1)==0?naturalHeight:naturalWidth)){
+  if(!poweredMapping||!acceptsNativeSize(w,h,r)){
    candidateAt=-1;return false;
   }
   if(w==width&&h==height&&r==rotation){candidateAt=-1;return false;}

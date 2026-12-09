@@ -14,7 +14,30 @@ public class LiveB8TaskTest {
   check("launcher".equals(LiveB8Task.focusedPackage()),"focused Home admitted");
   LiveB8Task t=new LiveB8Task(root,"launcher");t.selectSourceOnly();check(t.isHome()&&t.taskId()==10,"exact Home selected");return t;
  }
- public static void main(String[] args)throws Exception{root=new File(args[0]);
+ public static void main(String[] args)throws Exception{
+  org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
+root=new File(args[0]);
+  fresh();OutgoingCaptureSource early=OutgoingCaptureSource.read();
+  check(early.home&&early.task==10&&!early.key.isEmpty(),"read-only early discovery selects current Home");
+  check(manager.moves==0&&manager.focuses==0,"early discovery never moves/focuses Home");
+  String originalKey=early.key;manager.focused.topActivity=new android.content.ComponentName("launcher","OtherActivity");
+  check(!originalKey.equals(OutgoingCaptureSource.currentKey()),"same-task activity change invalidates early identity");
+  fresh();manager.focused.configuration.windowConfiguration.type=1;manager.omitHomeFromTasks=false;
+  early=OutgoingCaptureSource.read();check(!early.home&&early.task==10&&manager.moves==0&&manager.focuses==0,"fullscreen app discovery is read-only");
+  check(manager.taskReads==1,"one task-list Binder read for capture-source discovery");
+  for(boolean inner:new boolean[]{false,true}){
+   if(inner)IDisplayManager.swap();
+   manager.taskReads=0;
+   new LiveB8Task(null,"launcher").selectNativePrimary();
+   check(manager.taskReads==1,"one task-list Binder read on either starting panel");
+  }
+  manager.focusAfterTaskRead=new IActivityTaskManager.Info(77,0,"foreign",1);
+  reject(()->new LiveB8Task(null,"launcher").selectNativePrimary(),"focus change during task-list read must abort");
+  manager.focused=manager.roots.get(0);
+  originalKey=early.key;manager.focused.userId=10;
+  check(!originalKey.equals(OutgoingCaptureSource.currentKey()),"user change invalidates early identity");
+  android.view.IWindowManager.locked=true;reject(OutgoingCaptureSource::read,"locked early discovery rejected");
+
   LiveB8Task t=fresh();t.verifyHomePrimary("cover");
   final LiveB8Task noMove=t;reject(noMove::moveSelected,"must never move Home");t.focus();t.restore();
   check(manager.moves==0&&manager.focuses==0,"Home focus/restore cannot mutate task placement");

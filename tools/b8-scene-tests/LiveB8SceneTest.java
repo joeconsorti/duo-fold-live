@@ -3,7 +3,19 @@ import android.view.SurfaceControl;import java.io.File;
 public class LiveB8SceneTest {
  static int checks;static void check(boolean b,String text){checks++;if(!b)throw new AssertionError(text);}
  public static void main(String[] args)throws Exception {
-  LiveB8Power power=new LiveB8Power();LiveB8Scene scene=new LiveB8Scene(new File("."),power);
+  LiveB8Power power=new LiveB8Power();
+  int untouched=SurfaceControl.all.size();
+  power.rows[1]=null;check(LiveB8Scene.prepare(new File("."),power)==null,"absent OFF-panel metadata defers preparation");
+  power.rows[1]=new LiveB8Power.Info("unknown",20);check(LiveB8Scene.prepare(new File("."),power)==null,"unknown physical identity cannot allocate");
+  power.rows[1]=new LiveB8Power.Info("inner",20);check(LiveB8Scene.prepare(new File("."),power)==null,"duplicate identity cannot allocate");
+  power.rows[1]=new LiveB8Power.Info("cover",10);check(LiveB8Scene.prepare(new File("."),power)==null,"shared stack cannot allocate");
+  power.rows[1]=new LiveB8Power.Info("cover",20);power.rows[1].logicalWidth=0;
+  check(LiveB8Scene.prepare(new File("."),power)==null,"zero geometry cannot allocate");
+  check(SurfaceControl.all.size()==untouched,"invalid observations create no layer handles");
+  power.rows[1]=new LiveB8Power.Info("cover",20);
+  // Deliberately no power-ready API on this fake: hidden preparation only needs mapping.
+  LiveB8Scene scene=LiveB8Scene.prepare(new File("."),power);
+  check(scene!=null,"valid pair can prepare without checking either panel's power state");
   SurfaceControl a=SurfaceControl.all.get(0),b=SurfaceControl.all.get(1);
   check(!scene.mapped(),"root creation not ready before presentation callback");
   check(!a.visible&&!b.visible,"roots remain hidden until app buffer is submitted");
@@ -41,6 +53,18 @@ public class LiveB8SceneTest {
   count=SurfaceControl.transactions;scene.close();scene.opacity(1);check(count==SurfaceControl.transactions,"cleanup is idempotent and late opacity cannot reattach coverage");
   SurfaceControl.finish();check(scene.closed()&&a.released&&b.released,"completed cleanup releases owned handles");
   check(android.os.Process.kills==0,"successful cleanup does not kill helper");
+  for(String frozenSource:new String[]{"inner","cover"}){
+   power.rows[0]=new LiveB8Power.Info("inner",10);power.rows[1]=new LiveB8Power.Info("cover",20);
+   int begin=SurfaceControl.all.size();
+   LiveB8Scene v2=LiveB8Scene.prepare(new File("."),power,frozenSource);SurfaceControl.finish();
+   SurfaceControl innerRoot=SurfaceControl.all.get(begin),coverRoot=SurfaceControl.all.get(begin+1);
+   SurfaceControl innerGuard=SurfaceControl.all.get(begin+2),coverGuard=SurfaceControl.all.get(begin+3);
+   check(innerGuard.visible==frozenSource.equals("inner")&&coverGuard.visible==frozenSource.equals("cover"),"only outgoing physical guard is opaque in V2");
+   new SurfaceControl.Transaction().setVisibility(innerRoot,true).setVisibility(coverRoot,true).apply();
+   power.rows[0]=new LiveB8Power.Info("cover",10);power.rows[1]=new LiveB8Power.Info("inner",20);v2.refresh(power);SurfaceControl.finish();
+   check(innerGuard.visible==frozenSource.equals("inner")&&coverGuard.visible==frozenSource.equals("cover"),"remap cannot black out incoming transparent reveal");
+   v2.close();SurfaceControl.finish();check(v2.closed()&&innerGuard.released&&coverGuard.released,"V2 releases both visible and hidden guards");
+  }
   System.out.println("LiveB8SceneTest: "+checks+" mapping, presentation and cleanup checks passed (fake compositor)");
  }
 }

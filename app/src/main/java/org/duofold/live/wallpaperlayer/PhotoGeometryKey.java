@@ -20,7 +20,8 @@ final class PhotoGeometryKey {
         this.stack = stack;
     }
 
-    boolean same(PhotoGeometryKey other) {
-        return other != null && this.parent == other.parent && this.photo == other.photo && this.physical.equals(other.physical) && this.width == other.width && this.height == other.height && this.rotation == other.rotation && this.stack == other.stack;
+    boolean matches(Object parent, Object photo, String physical, int width, int height, int rotation, int stack) {
+        return this.parent == parent && this.photo == photo && this.physical.equals(physical) &&
+                this.width == width && this.height == height && this.rotation == rotation && this.stack == stack;
     }
 }

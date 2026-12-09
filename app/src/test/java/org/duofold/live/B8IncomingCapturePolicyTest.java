@@ -2,6 +2,24 @@ package org.duofold.live;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class B8IncomingCapturePolicyTest {
+ @Test public void fadedCaptureWorkCountsTowardTheRetryPeriod(){
+  B8IncomingCapturePolicy p=new B8IncomingCapturePolicy();p.reset(100);
+  assertEquals(150,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",100,120));
+  assertEquals(240,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",150,240));
+  assertEquals(310,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",240,310));
+  assertEquals(0,p.attempts()); // no dark-image or readiness pass from these failures
+ }
+ @Test public void acceleratedRetriesRemainBoundedAndSpecificToOrdinaryAppFade(){
+  B8IncomingCapturePolicy p=new B8IncomingCapturePolicy();p.reset(100);
+  assertEquals(1350,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",1200,1300));
+  assertEquals(1500,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",1300,1350));
+  p.reset(100);
+  assertEquals(250,p.nextEmptyRetryAt(true,"HOME_CONTENT_FADED",100,200));
+  assertEquals(400,p.nextEmptyRetryAt(false,"CAPTURE_GUARD_AFTER TASK_CHANGED",200,250));
+  p.reset(100);
+  assertEquals(250,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",0,200));
+  assertEquals(270,p.nextEmptyRetryAt(false,"APP_CAPTURE_FADED",300,220));
+ }
  @Test public void competingTaskRetryIsBoundedByCountAndRouteAge(){
   B8IncomingCapturePolicy p=new B8IncomingCapturePolicy();
   String rejection="IllegalStateException: CAPTURE_GUARD_BEFORE COMPETING_TASK selected=21717 other=21715 display=0";

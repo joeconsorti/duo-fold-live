@@ -1,0 +1,1 @@
+package org.duofold.live;public class LiveAngles {public static boolean effectAllowed=true,isFresh=true;public static float angle=0;public static boolean poseAvailable(){return fresh();} public static boolean fresh(){return isFresh;}public static float currentAngle(){return angle;}public static void handoffReady(){}}

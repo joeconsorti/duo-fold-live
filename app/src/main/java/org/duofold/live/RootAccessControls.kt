@@ -1,22 +1,29 @@
 package org.duofold.live
 
-import androidx.compose.runtime.*
-import androidx.compose.material3.*
-import kotlinx.coroutines.delay
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-@Composable internal fun RootAccessControls(){
- var root by remember{mutableStateOf(PrivilegedAccess.rootSelected())}
- var busy by remember{mutableStateOf(PrivilegedAccess.requesting())}
- var status by remember{mutableStateOf(PrivilegedAccess.status)}
- LaunchedEffect(Unit){while(true){root=PrivilegedAccess.rootSelected();busy=PrivilegedAccess.requesting();status=PrivilegedAccess.status;delay(500)}}
- Text("Already rooted? You can use your root manager instead of Shizuku. This does not root your device.")
- OutlinedButton(enabled=!busy,onClick={PrivilegedAccess.requestRoot{status=it}}){Text(if(busy)"Requesting root…" else if(root)"Check root authorization" else "Use existing root access")}
- if(root){Text(status);TextButton(onClick={PrivilegedAccess.useShizuku()}){Text("Use Shizuku instead")}}
- else if(status!="Shizuku selected")Text(status)
+@Composable internal fun RootAccessControls() {
+    val access by PrivilegedAccess.state().collectAsStateWithLifecycle()
+    Text("You can use an existing root manager to authorize Duo.")
+    OutlinedButton(enabled = !access.busy, onClick = { PrivilegedAccess.requestRoot(null) }) {
+        Text(when {
+            access.busy -> "Requesting root…"
+            access.root -> "Check root authorization"
+            else -> "Use existing root access"
+        })
+    }
+    if (access.root || access.message != "Shizuku selected") Text(access.message)
+    if (access.root) {
+        TextButton(onClick = PrivilegedAccess::useShizuku) { Text("Use Shizuku instead") }
+    }
 }
 
-@Composable internal fun ShizukuOnly(content:@Composable ()->Unit){
- var root by remember{mutableStateOf(PrivilegedAccess.rootSelected())}
- LaunchedEffect(Unit){while(true){root=PrivilegedAccess.rootSelected();delay(500)}}
- if(!root)content()
+@Composable internal fun ShizukuOnly(content: @Composable () -> Unit) {
+    val access by PrivilegedAccess.state().collectAsStateWithLifecycle()
+    if (!access.root) content()
 }

@@ -10,6 +10,8 @@ class OnboardingPolicyTest {
  @Test fun actualUserSettingsRemainLegacy(){assertTrue(OnboardingPolicy.hasLegacySettings(setOf("enabled","auto_keep_cover_awake")))}
  @Test fun skippedUnverifiedInstallMustRecover(){assertTrue(OnboardingPolicy.needsRecovery(3,false))}
  @Test fun verifiedUpgradeDoesNotRepeat(){assertFalse(OnboardingPolicy.needsRecovery(3,true))}
+ @Test fun interruptedWallpaperRepairMustResume(){assertTrue(OnboardingPolicy.needsRecovery(2,false,true))}
+ @Test fun verifiedRepairDoesNotRepeat(){assertFalse(OnboardingPolicy.needsRecovery(2,true,true))}
  @Test fun completedWizardDoesNotRepeat(){assertFalse(OnboardingPolicy.needsRecovery(2,true))}
  @Test fun interruptedRecoveryUsesNormalResume(){assertFalse(OnboardingPolicy.needsRecovery(1,false));assertTrue(OnboardingPolicy.needsSetup(1,true,true))}
  @Test fun freshInstallMustSetUp(){assertTrue(OnboardingPolicy.needsSetup(0,false,false))}

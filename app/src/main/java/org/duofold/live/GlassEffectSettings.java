@@ -23,6 +23,6 @@ final class GlassEffectSettings {
   // These already match the approved screenshot profile. Keep later user tuning.
   if(!prefs.contains("intensity"))edit.putFloat("intensity",RenderQuality.DEFAULT_GLASS);
   if(!prefs.contains("blur_strength"))edit.putFloat("blur_strength",RenderQuality.DEFAULT_BLUR);
-  edit.commit();
+  edit.apply();
  }
 }

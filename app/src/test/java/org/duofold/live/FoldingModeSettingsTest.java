@@ -13,6 +13,7 @@ public class FoldingModeSettingsTest {
   SharedPreferences.class.getClassLoader(),new Class<?>[]{SharedPreferences.class},(proxy,method,args)->{
    switch(method.getName()){
     case "contains":return values.containsKey(args[0]);
+    case "getAll":return new HashMap<>(values);
     case "getString":case "getBoolean":case "getFloat":case "getInt":return values.getOrDefault(args[0],args[1]);
     case "edit":return editor();
     default:throw new AssertionError(method.getName());
@@ -23,9 +24,36 @@ public class FoldingModeSettingsTest {
   return (SharedPreferences.Editor)Proxy.newProxyInstance(SharedPreferences.Editor.class.getClassLoader(),new Class<?>[]{SharedPreferences.Editor.class},(proxy,method,args)->{
    if(method.getName().startsWith("put")){pending.put((String)args[0],args[1]);return proxy;}
    if(method.getName().equals("remove")){pending.put((String)args[0],null);return proxy;}
-   if(method.getName().equals("commit")){pending.forEach((k,v)->{if(v==null)values.remove(k);else values.put(k,v);});return true;}
+   if(method.getName().equals("commit") || method.getName().equals("apply")){pending.forEach((k,v)->{if(v==null)values.remove(k);else values.put(k,v);});return true;}
    throw new AssertionError(method.getName());
   });
+ }
+ @Test public void physicalTrialUpgradeKeepsMatchedAnimationSettings() {
+  values.put("advanced_animation_defaults_build","3.6.1-alpha.61-reconstructed-local:1427");
+  values.put("handoff_angle",88f);
+  values.put("open_threshold",169f);
+  values.put("closed_threshold",3f);
+  values.put("antialias_strength",.45f);
+  values.put("content_fps",60);
+  values.put("inner_early_stretch",1.7f);
+  values.put("frosted_reflection",false);
+  Map<String,Object> expected=new HashMap<>(values);
+  expected.put("advanced_animation_defaults_build","next-candidate");
+  SharedPreferences.Editor edit=prefs.edit();
+  AnimationModePolicy.applyBuildDefaults(prefs,edit,"next-candidate",true);
+  edit.apply();
+  assertEquals(expected,values);
+ }
+ @Test public void savedV3UsesTheLegacyRendererAndSurvivesRestart(){
+  values.put("cover_preview",false);values.put("handoff_angle",99f);
+  FoldingModeSettings.select(prefs,FoldingModeSettings.LIVE_V3);restart();
+  if(!BuildConfig.DEBUG){
+   assertRoute(true);assertEquals(99f,prefs.getFloat("handoff_angle",0f),0f);return;
+  }
+  assertEquals("live_v3",FoldingModeSettings.selected(prefs));
+  assertFalse(FoldingModeSettings.screenshot(prefs));
+  assertFalse(prefs.getBoolean("dual",true));assertFalse(prefs.getBoolean("live_b8_enabled",true));
+  assertFalse(prefs.getBoolean("cover_preview",true));assertEquals(99f,prefs.getFloat("handoff_angle",0f),0f);
  }
  private void restart(){boolean selected=FoldingModeSettings.screenshot(prefs);FoldingModeSettings.initialize(prefs,selected);}
  private void assertRoute(boolean screenshot){
@@ -35,6 +63,51 @@ public class FoldingModeSettingsTest {
   assertEquals(screenshot,prefs.getBoolean("b8_snapshot_test",!screenshot));
   assertFalse(prefs.getBoolean("screenshot_native_test",true));
   if(screenshot){assertFalse(prefs.getBoolean("cover_preview",true));assertTrue(prefs.getBoolean(HandoffVisualPolicy.KEY,false));}
+ }
+ @Test public void publicInstallAndPreviousDuoDefaultSelectLiveV2Once(){
+  for(boolean upgrade:new boolean[]{false,true}){
+   values.clear();
+   if(upgrade){
+    values.put(FoldingModeSettings.DEFAULT_MIGRATION,true);
+    values.put(FoldingModeSettings.KEY,FoldingModeSettings.SCREENSHOT);
+    values.put("cover_preview",false);values.put("screenshot_camera_startup",true);
+    values.put("enabled",false);values.put("content_fps",90);
+   }
+   FoldingModeSettings.initializePublicV2(prefs);restart();
+   boolean publicRelease=!BuildConfig.DEBUG&&!BuildConfig.IS_PLAY;
+   assertEquals(publicRelease?FoldingModeSettings.LIVE_V2:FoldingModeSettings.SCREENSHOT,FoldingModeSettings.selected(prefs));
+   assertEquals(publicRelease,FoldingModeSettings.coordinatedLive(values,37));
+   if(upgrade){assertFalse(prefs.getBoolean("enabled",true));assertEquals(90,prefs.getInt("content_fps",0));}
+   FoldingModeSettings.select(prefs,FoldingModeSettings.SCREENSHOT);
+   FoldingModeSettings.initializePublicV2(prefs);restart();assertRoute(true);
+  }
+ }
+ @Test public void previousExplicitLegacyLiveSurvivesPublicUpgrade(){
+  values.put(FoldingModeSettings.DEFAULT_MIGRATION,true);
+  values.put(FoldingModeSettings.KEY,FoldingModeSettings.LIVE);
+  values.put("cover_preview",false);
+  FoldingModeSettings.initializePublicV2(prefs);restart();
+  assertEquals(FoldingModeSettings.LIVE,FoldingModeSettings.selected(prefs));
+  assertFalse(prefs.getBoolean("cover_preview",true));
+  FoldingModeSettings.select(prefs,FoldingModeSettings.SCREENSHOT);
+  FoldingModeSettings.initializePublicV2(prefs);restart();assertRoute(true);
+ }
+ @Test public void onlyEmptyPhysicalTrialStartsInV2(){
+  FoldingModeSettings.initializeFreshTrial(prefs,false);assertTrue(values.isEmpty());
+  FoldingModeSettings.initializeFreshTrial(prefs,true);restart();
+  if(!BuildConfig.DEBUG && BuildConfig.IS_PLAY){assertRoute(true);return;}
+  assertEquals(FoldingModeSettings.LIVE_V2,FoldingModeSettings.selected(prefs));assertRoute(false);
+  assertTrue(prefs.getBoolean("cover_preview",false));
+  for(String mode:new String[]{FoldingModeSettings.LIVE,FoldingModeSettings.SCREENSHOT,FoldingModeSettings.SCREENSHOT_V2,FoldingModeSettings.LIVE_V3}){
+   FoldingModeSettings.select(prefs,mode);values.put("intensity",.8f);
+   FoldingModeSettings.initializeFreshTrial(prefs,true);restart();
+   boolean labMode=FoldingModeSettings.SCREENSHOT_V2.equals(mode)||FoldingModeSettings.LIVE_V3.equals(mode);
+   assertEquals(labMode&&!BuildConfig.DEBUG?FoldingModeSettings.SCREENSHOT:mode,FoldingModeSettings.selected(prefs));assertEquals(.8f,prefs.getFloat("intensity",0f),0f);
+  }
+ }
+ @Test public void existingTrialWithoutStyleIsNotTreatedAsNew(){
+  values.put("enabled",true);FoldingModeSettings.initializeFreshTrial(prefs,true);
+  assertFalse(values.containsKey(FoldingModeSettings.KEY));restart();assertRoute(true);
  }
  @Test public void newInstallUsesDuoDefault(){restart();assertRoute(true);}
  @Test public void upgradeAdoptsDuoOnceThenPreservesUserChoice(){
@@ -135,4 +208,64 @@ public class FoldingModeSettingsTest {
   }
  }
 
+ @Test public void liveV2UsesLiveRouteAndPreservesPreviewPreferenceAfterRestart(){
+  FoldingModeSettings.select(prefs,FoldingModeSettings.LIVE_V2);restart();
+  if(!BuildConfig.DEBUG&&BuildConfig.IS_PLAY){assertRoute(true);return;}
+  assertRoute(false);assertEquals(FoldingModeSettings.LIVE_V2,FoldingModeSettings.selected(prefs));
+  assertTrue(prefs.getBoolean("cover_preview",false));
+  values.put("cover_preview",false);restart();assertRoute(false);assertFalse(prefs.getBoolean("cover_preview",true));
+  FoldingModeSettings.select(prefs,true);restart();assertRoute(true);
+  FoldingModeSettings.select(prefs,false);restart();assertRoute(false);assertEquals(FoldingModeSettings.LIVE,FoldingModeSettings.selected(prefs));
+ }
+ @Test public void savedHybridMigratesToLiveV2WithoutCarryingDuoSettings(){
+  values.put(FoldingModeSettings.KEY,"hybrid");values.put(FoldingModeSettings.DEFAULT_MIGRATION,true);
+  values.put("live_b8_enabled",true);values.put("b8_snapshot_test",true);values.put("cover_preview",false);
+  restart();if(!BuildConfig.DEBUG&&BuildConfig.IS_PLAY){assertRoute(true);return;}
+  assertRoute(false);assertEquals(FoldingModeSettings.LIVE_V2,prefs.getString(FoldingModeSettings.KEY,""));
+  assertTrue(prefs.getBoolean("cover_preview",false));assertFalse(FoldingModeSettings.liveIncoming(prefs));
+ }
+ @Test public void unknownThirdModeFallsBackToDuo(){
+  FoldingModeSettings.select(prefs,"invalid");restart();assertRoute(true);assertEquals(FoldingModeSettings.SCREENSHOT,FoldingModeSettings.selected(prefs));
+ }
+
+ @Test public void screenshotV2RemainsSeparateAfterRestart(){
+  FoldingModeSettings.select(prefs,FoldingModeSettings.SCREENSHOT_V2);restart();assertRoute(true);
+  if(!BuildConfig.DEBUG){
+   assertEquals(FoldingModeSettings.SCREENSHOT,FoldingModeSettings.selected(prefs));assertFalse(FoldingModeSettings.liveIncoming(prefs));return;
+  }
+  assertTrue(FoldingModeSettings.liveIncoming(prefs));assertFalse(FoldingModeSettings.LIVE_V2.equals(FoldingModeSettings.selected(prefs)));
+  assertEquals(FoldingModeSettings.SCREENSHOT_V2,FoldingModeSettings.selected(prefs));
+  for(String mode:new String[]{FoldingModeSettings.LIVE_V2,FoldingModeSettings.SCREENSHOT,FoldingModeSettings.LIVE}){
+   FoldingModeSettings.select(prefs,mode);restart();
+   assertEquals(mode,FoldingModeSettings.selected(prefs));assertFalse(FoldingModeSettings.liveIncoming(prefs));
+   FoldingModeSettings.select(prefs,FoldingModeSettings.SCREENSHOT_V2);restart();assertTrue(FoldingModeSettings.liveIncoming(prefs));
+  }
+ }
+ @Test public void screenshotV2PreservesExistingAppearanceAndPauseControls(){
+  values.put("smoothing_ms",45f);values.put("blur_strength",1.4f);values.put("intensity",.6f);
+  values.put(GlassEffectSettings.RESOLUTION_KEY,75);values.put("animation_behavior","fold_only");
+  values.put(HingePausePolicy.HOLD_KEY,1500);values.put("enabled",false);
+  FoldingModeSettings.select(prefs,FoldingModeSettings.SCREENSHOT_V2);restart();
+  assertEquals(45f,prefs.getFloat("smoothing_ms",0),0);assertEquals(1.4f,prefs.getFloat("blur_strength",0),0);
+  assertEquals(.6f,prefs.getFloat("intensity",0),0);assertEquals(75,prefs.getInt(GlassEffectSettings.RESOLUTION_KEY,0));
+  assertEquals("fold_only",prefs.getString("animation_behavior",null));assertEquals(1500,prefs.getInt(HingePausePolicy.HOLD_KEY,0));
+  assertFalse(prefs.getBoolean("enabled",true));
+ }
+
+
+ @Test public void alpha45SavedLiveModeUsesTheDuoHandoffWithoutReselecting(){
+  values.put(FoldingModeSettings.DEFAULT_MIGRATION,true);
+  values.put(FoldingModeSettings.KEY,FoldingModeSettings.LIVE_V2);
+  values.put("live_b8_enabled",false);values.put("b8_snapshot_test",false);
+  assertEquals(BuildConfig.DEBUG || !BuildConfig.IS_PLAY,FoldingModeSettings.coordinatedLive(values,37));
+  for(String toggle:new String[]{FoldingModeSettings.EARLY_HANDOFF_KEY,"cover_preview",FoldingModeSettings.FOLLOW_NATIVE_KEY}){
+   values.put(toggle,false);assertFalse(FoldingModeSettings.coordinatedLive(values,37));values.remove(toggle);
+  }
+  assertFalse(FoldingModeSettings.coordinatedLive(values,34));
+  values.put("dual",true);assertFalse(FoldingModeSettings.coordinatedLive(values,37));
+  values.remove("dual");
+  for(String other:new String[]{FoldingModeSettings.LIVE,FoldingModeSettings.SCREENSHOT,FoldingModeSettings.SCREENSHOT_V2}){
+   values.put(FoldingModeSettings.KEY,other);assertFalse(FoldingModeSettings.coordinatedLive(values,37));
+  }
+ }
 }

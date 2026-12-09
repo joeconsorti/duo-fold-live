@@ -42,10 +42,14 @@ public class BrightnessLogSourceTest {
    Map<Long,BrightnessSamples.Sample> result=source.read("refreshed",400);
    check(result.size()==2&&child.isAlive(),"complete live commands are accepted without waiting for process exit");
    child.emit(line(10020,2,"-1"));
-   check(source.read("refreshed",400).get(2L).value==-1,"latest OFF vetoes older positive command");
+   check(source.read("powered",400).get(2L).value==-1,"wake snapshot drains the newer OFF before returning a cached pair");
+   check(source.read("powered",400).get(1L).value==.5f,"quiet wake snapshot retains the other panel's own current value");
    child.emit(line(10015,2,"0.8"));
    check(source.read("refreshed",400).get(2L).value==-1,"out-of-order older positive cannot undo OFF");
    String restored=line(10030,2,"0.7");child.emit(restored.substring(0,restored.length()-1));
+   boolean partialRejected=false;
+   try{source.read("powered",30);}catch(IOException expected){partialRejected=true;}
+   check(partialRejected,"an incomplete wake command cannot authorize the old pair");
    rejected(source,"incomplete record cannot authorize a brightness value");
    child.emit("\n");check(source.read("refreshed",400).get(2L).ms==10030,"split command becomes usable only after complete newline");
    check(launches[0]==1,"every restoration retry shares a single reader");

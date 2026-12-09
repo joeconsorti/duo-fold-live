@@ -2,25 +2,33 @@ package org.duofold.live;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class FoldRotationPolicyTest {
+ @Test public void verifiedDepartureSurvivesRemapSampleGapWithinReaderLease(){
+  assertTrue(FoldRotationPolicy.departureInputAlive(false,true,1000,1000,1010));
+  assertTrue(FoldRotationPolicy.departureInputAlive(true,false,1000,2690,2700));
+  assertFalse(FoldRotationPolicy.departureInputAlive(false,false,1000,2690,2700));
+  assertFalse(FoldRotationPolicy.departureInputAlive(true,false,1000,2990,3001));
+  assertFalse(FoldRotationPolicy.departureInputAlive(true,false,3000,1000,3501));
+  assertFalse(FoldRotationPolicy.departureInputAlive(true,false,5000,1000,3000));
+ }
  @Test public void pauseUnwindDissolveAndResumeAtPartialAnglesInBothModes(){
   for(int mode:new int[]{0,2})for(float angle:new float[]{40,120})for(boolean movement:new boolean[]{false,true}){
    FoldRotationPolicy rotation=new FoldRotationPolicy();HingePausePolicy pause=new HingePausePolicy();
-   for(long t=1000;t<=2500;t+=50){
+   for(long t=1000;t<=1700;t+=50){
     // Start on the outgoing panel; later samples below simulate remapping.
     pause.update(true,t,t,angle,172,angle<90?2:1,mode,movement,true);
     assertTrue(rotation.update(t,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(t),mode==2,false),true,angle,172));
    }
-   assertTrue(pause.held());assertFalse(pause.settled(2779));assertTrue(pause.settled(2780));
+   assertTrue(pause.held());assertFalse(pause.settled(1979));assertTrue(pause.settled(1980));
    // Duo's dissolve can outlive the hinge unwind; rotation releases with coverage.
-   assertEquals(mode==2,rotation.update(2780,FoldRotationPolicy.animationEnabled(true,true,true,true,mode==2,false),true,angle,172));
-   assertFalse(rotation.update(3050,FoldRotationPolicy.animationEnabled(true,true,true,true,false,false),true,angle,172));
-   pause.update(true,3100,3100,angle+4.99f,172,1,mode,movement,true);assertTrue(pause.held());
-   assertFalse(rotation.update(3100,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(3100),false,false),true,angle+4.99f,172));
-   pause.update(true,3150,3150,angle+5f,172,1,mode,movement,true);assertEquals(!movement,pause.held());
-   assertEquals(movement,rotation.update(3150,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(3150),false,false),true,angle+5f,172));
-   float opposite=angle<90?91:89;pause.update(true,3200,3200,opposite,172,1,mode,movement,true);assertEquals(mode==2&&!movement,pause.held());
-   assertEquals(mode!=2||movement,rotation.update(3200,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(3200),false,false),true,opposite,172));
-   assertFalse(rotation.update(3250,true,true,172,172));
+   assertEquals(mode==2,rotation.update(1980,FoldRotationPolicy.animationEnabled(true,true,true,true,mode==2,false),true,angle,172));
+   assertFalse(rotation.update(2250,FoldRotationPolicy.animationEnabled(true,true,true,true,false,false),true,angle,172));
+   pause.update(true,2300,2300,angle+4.99f,172,1,mode,movement,true);assertTrue(pause.held());
+   assertFalse(rotation.update(2300,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(2300),false,false),true,angle+4.99f,172));
+   pause.update(true,2350,2350,angle+5f,172,1,mode,movement,true);assertEquals(!movement,pause.held());
+   assertEquals(movement,rotation.update(2350,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(2350),false,false),true,angle+5f,172));
+   float opposite=angle<90?91:89;pause.update(true,2400,2400,opposite,172,1,mode,movement,true);assertEquals(mode==2&&!movement,pause.held());
+   assertEquals(mode!=2||movement,rotation.update(2400,FoldRotationPolicy.animationEnabled(true,true,true,pause.settled(2400),false,false),true,opposite,172));
+   assertFalse(rotation.update(2450,true,true,172,172));
   }
  }
  @Test public void startingDisabledCannotBlockMidAngleAnimation(){

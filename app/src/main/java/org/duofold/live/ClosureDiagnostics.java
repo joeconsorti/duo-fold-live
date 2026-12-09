@@ -18,7 +18,14 @@ public final class ClosureDiagnostics implements DisplayManager.DisplayListener,
  private final Map<Integer,String> displayStates=new HashMap<>();
  private final Map<Sensor,String> sensorStates=new HashMap<>();
  private String inventory="";
- private static String route(){return context!=null&&context.getSharedPreferences("standalone",0).getBoolean("dual",false)?"screenshot":"normal";}
+ private static String route(){
+  if(context==null)return "normal";
+  RuntimeSettings prefs=RuntimeSettings.get(context);
+  if(FoldingModeSettings.selectedLiveV3(prefs))return "Live V3 native primary";
+  if(FoldingModeSettings.coordinatedLive(prefs))return "Live V2 coordinated native app";
+  if(FoldingModeSettings.standaloneLiveV2(prefs))return prefs.getBoolean(FoldingModeSettings.EARLY_HANDOFF_KEY,true)?"Live V2 early handoff":"Live V2 Duo timing";
+  return prefs.getBoolean("dual",false)?"screenshot":"normal";
+ }
  private static synchronized void add(String text){FoldDiagnostics.event("DISPLAY/POWER",text);events.addLast(SystemClock.elapsedRealtime()+" ms route="+route()+" "+text);while(events.size()>180)events.removeFirst();}
  public ClosureDiagnostics(Context c,Handler handler){
   context=c.getApplicationContext();displays=c.getSystemService(DisplayManager.class);sensors=c.getSystemService(SensorManager.class);

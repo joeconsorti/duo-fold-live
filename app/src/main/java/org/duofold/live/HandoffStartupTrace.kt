@@ -12,6 +12,7 @@ internal object HandoffStartupTrace {
  private var serial=0
  private var snapshot=""
  @Synchronized fun observe(d:Display){
+  if(!DiagnosticWindow.active())return
   val id=PanelIdentity.identity(d)
   if(!PanelIdentityPolicy.known(id))return
   val mode=d.mode
@@ -26,8 +27,9 @@ internal object HandoffStartupTrace {
   if(next!=snapshot){snapshot=next;event("DISPLAY",next,false)}
  }
  @Synchronized fun matches(id:Int,f:GlassFrame)=current?.let{it.id==id && it.physical==f.physicalId}==true
- @Synchronized fun token()=current?.id ?: 0
+ @Synchronized fun token()=if(DiagnosticWindow.active())current?.id ?: 0 else 0
  @Synchronized fun event(stage:String,note:String,once:Boolean=true,id:Int=token()){
+  if(id==0||!DiagnosticWindow.active())return
   val e=history.firstOrNull{it.id==id}?:return
   if(SystemClock.elapsedRealtime()-e.start>2500 || e.events.size>=32)return
   if(once && !e.seen.add(stage))return
@@ -35,6 +37,7 @@ internal object HandoffStartupTrace {
   e.events.add("$now +${now-e.start}ms $stage $note")
  }
  @Synchronized fun capture(f:GlassFrame){
+  if(!DiagnosticWindow.active())return
   val e=current?:return
   if(f.physicalId!=e.physical){event("CAPTURE_OTHER","physical=${f.physicalId}; size=${f.width}x${f.height}");return}
   event("CAPTURE_RECEIVED","physical=${f.physicalId}; stamp=${f.stamp}; age=${SystemClock.elapsedRealtime()-f.stamp}ms; size=${f.width}x${f.height}")

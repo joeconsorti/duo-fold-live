@@ -2,6 +2,13 @@ package org.duofold.live;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class RemapFramePolicyTest {
+ @Test public void v3PhysicalFramesCannotBeStretchedAcrossPanels(){
+  assertTrue(RemapFramePolicy.fitsPanel("local:cover","local:cover",1248,1972,1248,1972,0,0));
+  assertFalse(RemapFramePolicy.fitsPanel("local:cover","local:inner",1248,1972,1248,1972,0,0));
+  assertFalse(RemapFramePolicy.fitsPanel("local:inner","local:inner",1248,1972,2448,1848,0,0));
+  assertFalse(RemapFramePolicy.fitsPanel("local:inner","local:inner",2448,1848,2448,1848,0,2));
+  assertFalse(RemapFramePolicy.fitsPanel("unknown","unknown",1248,1972,1248,1972,0,0));
+ }
  @Test public void onlyFreshIncomingPromotionCanStart(){
   assertTrue(RemapFramePolicy.canStart(1,0,100,450));
   assertFalse(RemapFramePolicy.canStart(1,0,100,451));

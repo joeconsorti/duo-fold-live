@@ -24,6 +24,8 @@ public final class EndpointJitterReplayTest {
   }
  }
  public static void main(String[] args)throws Exception{
+  org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
+
   root=new File(args[0]);tick=LiveB8Controller.class.getDeclaredMethod("tick");tick.setAccessible(true);
   Pipeline off=new Pipeline();off.feed(172,false);off.feed(171,false);
   check(off.controller.sceneSession()>0&&LiveB8Power.requests>0,"control: disabling protection reproduces the reported false start");stop(off.controller);

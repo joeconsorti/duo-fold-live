@@ -35,10 +35,16 @@ public final class MultiWindowTasks {
  }
  public static Snapshot inspect(Object manager,Class<?> api)throws Exception{
   Object focused=api.getMethod("getFocusedRootTaskInfo").invoke(manager);
+  return inspectObserved(focused,readPrimaryTasks(manager,api,focused));
+ }
+ public static List<?> readPrimaryTasks(Object manager,Class<?> api,Object focused)throws Exception{
   if(focused==null||number(focused,"displayId")!=0)throw new IllegalStateException("Workspace not focused on D0");
   int focusedType=window(focused,"getActivityType");
   if(focusedType!=0&&focusedType!=1)throw new IllegalStateException("Workspace focus is not an app group");
-  List<?> all=(List<?>)api.getMethod("getTasks",int.class,boolean.class,boolean.class,int.class).invoke(manager,64,false,false,0);
+  return (List<?>)api.getMethod("getTasks",int.class,boolean.class,boolean.class,int.class).invoke(manager,64,false,false,0);
+ }
+ /** Classify the task list from readPrimaryTasks, shared with fullscreen selection. */
+ public static Snapshot inspectObserved(Object focused,List<?> all)throws Exception{
   Set<Integer> parents=new HashSet<>();for(Object t:all){int id=parent(t);if(id>=0)parents.add(id);}
   TreeMap<Integer,String> ids=new TreeMap<>();TreeMap<Integer,String> geometry=new TreeMap<>();boolean multi=false,focusFound=false;
   Object top=field(focused,"topActivity");int root=number(focused,"taskId"),right=0,bottom=0;

@@ -18,7 +18,8 @@ with tempfile.TemporaryDirectory(prefix='home-frames-') as tmp:
  home=root/'tools/home-frame-tests'; fold=root/'tools/fold-preview-tests'
  sources=[f for f in home.rglob('*.java') if not (fold/f.relative_to(home)).exists()]
  sources+=list(fold.rglob('*.java'))
- sources += [root/'app/src/main/java/org/duofold/live'/f'{name}.java' for name in ['CaptureCompletion','HomeCapturePacing','HomeBufferGeometry','HomeContentPolicy','FoldPreviewPolicy','LiveMirrorLayout','FoldThreshold','B8SnapshotPolicy','PanelIdentityPolicy']]
+ sources += [root/'app/src/main/java/org/duofold/live'/f'{name}.java' for name in ['CaptureCompletion','HomeCapturePacing','HomeBufferGeometry','HomeContentPolicy','FoldPreviewPolicy','LiveMirrorLayout','LandscapePreviewLayout','FoldThreshold','B8SnapshotPolicy','PanelIdentityPolicy']]
  subprocess.run(['javac','-cp',cp,'-d',str(classes),*map(str,sources)],check=True)
  subprocess.run(['java','-cp',cp,'org.duofold.live.HomeFramesTest'],check=True,timeout=15)
  subprocess.run(['java','-cp',cp,'org.duofold.live.FoldPreviewTest'],check=True,timeout=15)
+ subprocess.run(['java','-cp',cp,'org.duofold.live.FoldShadePaintTest'],check=True,timeout=15)

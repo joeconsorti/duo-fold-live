@@ -17,27 +17,28 @@ final class LiveB8Task {
  boolean isWorkspace(){return workspaceOriginal!=null;}
  int[] workspaceTasks(){return workspaceCurrent==null?new int[0]:workspaceCurrent.tasks.clone();}
  private Object manager;private Class<?> api;
+ private int peerUser=-1;
+ private long peerReturnRequestedAt;
  private int root=-1,task=-1;private boolean pendingReturn;
  private String identity0,identity1,innerIdentity,coverIdentity;
- private String lastFocus="";
+ private String lastFocus="",sourceKey="";
+ String sourceKey(){return sourceKey;}
  LiveB8Task(File d,String p){this(d,p,null);}
  LiveB8Task(File d,String p,LiveB8Task remembered){dir=d;pkg=p;rememberedWorkspace=remembered==null?null:remembered.workspaceOriginal;}
- private void log(String s){try(FileWriter w=new FileWriter(new File(dir,"task-route.txt"),true)){w.write(SystemClock.elapsedRealtime()+" "+s+"\n");}catch(IOException ignored){}}
+ private void log(String s){if(dir==null||!org.duofold.live.DiagnosticWindow.active())return;try(FileWriter w=new FileWriter(new File(dir,"task-route.txt"),true)){w.write(SystemClock.elapsedRealtime()+" "+s+"\n");}catch(IOException ignored){}}
  private Object call(String method,Class<?>[] types,Object...args)throws Exception{return api.getMethod(method,types).invoke(manager,args);}
  private static int num(Object o,String f)throws Exception{return o.getClass().getField(f).getInt(o);}
  private static Object field(Object o,String f)throws Exception{return o.getClass().getField(f).get(o);}
  private static int wc(Object o,String method)throws Exception{Object c=field(o,"configuration"),w=field(c,"windowConfiguration");return (int)w.getClass().getMethod(method).invoke(w);}
- private String displayIdentity(int id)throws Exception{return displayIdentity(id,true);}
- private String displayIdentity(int id,boolean requireOn)throws Exception{
-  Object dm=PowerExperiment.service("display","android.hardware.display.IDisplayManager");Object d=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,id);
-  if(d==null||(requireOn&&(num(d,"state")!=2||num(d,"committedState")!=2)))throw new IllegalStateException("D"+id+" not both requested/committed ON");return String.valueOf(field(d,"uniqueId"));
+ private String displayIdentity(int id)throws Exception{return displayIdentity(id,displayInfo(id));}
+ private static String displayIdentity(int id,Object d)throws Exception{
+  if(d==null||num(d,"state")!=2||num(d,"committedState")!=2)throw new IllegalStateException("D"+id+" not both requested/committed ON");return String.valueOf(field(d,"uniqueId"));
  }
  private Object displayInfo(int id)throws Exception{
-  Object dm=PowerExperiment.service("display","android.hardware.display.IDisplayManager");
+  Object dm=FrameworkServices.service("display","android.hardware.display.IDisplayManager");
   return Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,id);
  }
- private int displayWidth(int id)throws Exception{return num(displayInfo(id),"logicalWidth");}
- private int displayHeight(int id)throws Exception{return num(displayInfo(id),"logicalHeight");}
+ private static long area(Object display)throws Exception{return (long)num(display,"logicalWidth")*num(display,"logicalHeight");}
  private void verifyLayout(Object config)throws Exception{
   Object window=field(config,"windowConfiguration");
   Object bounds=window.getClass().getMethod("getMaxBounds").invoke(window);
@@ -50,14 +51,16 @@ final class LiveB8Task {
   Object config=field(r,"configuration"),window=field(config,"windowConfiguration");verifyLayout(config);
   Object bounds=window.getClass().getMethod("getMaxBounds").invoke(window);
   int w=(int)bounds.getClass().getMethod("width").invoke(bounds),h=(int)bounds.getClass().getMethod("height").invoke(bounds);
-  int dw=displayWidth(0),dh=displayHeight(0);
+  Object display=displayInfo(0);
+  String physical=displayIdentity(0,display);
+  int dw=num(display,"logicalWidth"),dh=num(display,"logicalHeight");
   if(w!=dw||h!=dh)throw new IllegalStateException("Geometry pending task="+w+"x"+h+" display="+dw+"x"+dh);
-  return displayIdentity(0)+":"+w+"x"+h+":"+field(r,"configuration");
+  return physical+":"+w+"x"+h+":"+config;
  }
  private void unlocked()throws Exception{
-  Object wm=PowerExperiment.service("window","android.view.IWindowManager");
+  Object wm=FrameworkServices.service("window","android.view.IWindowManager");
   if((boolean)Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(wm))throw new IllegalStateException("Keyguard locked");
-  Object pm=PowerExperiment.service("power","android.os.IPowerManager");
+  Object pm=FrameworkServices.service("power","android.os.IPowerManager");
   if(!(boolean)Class.forName("android.os.IPowerManager").getMethod("isInteractive").invoke(pm))throw new IllegalStateException("Not interactive");
  }
  private Object findRoot()throws Exception{
@@ -102,11 +105,12 @@ final class LiveB8Task {
   }catch(Exception ignored){}
  }
  private void select()throws Exception{
+  if(dir==null||!org.duofold.live.DiagnosticWindow.active()){selectObserved();return;}
   selectionDiagnostics=new StringBuilder("Task selection diagnostics; existing snapshots only; exact activity or corroborated same-task alias.\n");
   try{selectObserved();selectionDiagnostics.append("RESULT selected task=").append(task).append(" root=").append(root).append("\n");}
   catch(Exception e){selectionDiagnostics.append("RESULT rejected: ").append(e).append("\n");throw e;}
   finally{
-   try(FileWriter w=new FileWriter(new File(dir,"task-selection-diagnostics.txt"),true)){w.write(SystemClock.elapsedRealtime()+" package="+pkg+"\n"+selectionDiagnostics);}
+   try{if(dir!=null)try(FileWriter w=new FileWriter(new File(dir,"task-selection-diagnostics.txt"),true)){w.write(SystemClock.elapsedRealtime()+" package="+pkg+"\n"+selectionDiagnostics);}}
    catch(Exception ignored){}finally{selectionDiagnostics=null;}
   }
  }
@@ -115,11 +119,24 @@ final class LiveB8Task {
   Object focused=call("getFocusedRootTaskInfo",new Class<?>[]{});
   selectionDiagnostic("FOCUSED_ROOT",focused);
   if(focused==null||num(focused,"displayId")!=0)throw new IllegalStateException("Selected app must be focused on D0");
+  // Optional reuse evidence must never prevent the ordinary capture path.
+  try{sourceKey=OutgoingCaptureSource.key(focused);}catch(Exception unavailable){sourceKey="";}
   // Observe the complete visible group before applying exclusive-fullscreen guards.
   // Organizer roots can be fullscreen/undefined even while their leaf tasks are split.
   int focusedType=wc(focused,"getActivityType");
+  List<?> visibleTasks=Collections.emptyList();
   if(focusedType==0||focusedType==1){
-   MultiWindowTasks.Snapshot visible=MultiWindowTasks.inspect(manager,api);
+   visibleTasks=MultiWindowTasks.readPrimaryTasks(manager,api,focused);
+   // Recheck focus after the Binder read. Classify the group and select its
+   // fullscreen member from one observation, even when the task list is large.
+   Object current=call("getFocusedRootTaskInfo",new Class<?>[]{});
+   if(current==null||num(current,"displayId")!=0||num(current,"taskId")!=num(focused,"taskId")||
+      num(current,"userId")!=num(focused,"userId")||wc(current,"getActivityType")!=focusedType||
+      wc(current,"getWindowingMode")!=wc(focused,"getWindowingMode")||
+      !Objects.equals(field(current,"topActivity"),field(focused,"topActivity"))||
+      !Arrays.equals((int[])field(current,"childTaskIds"),(int[])field(focused,"childTaskIds")))
+    throw new IllegalStateException("Focus changed during source selection");
+   MultiWindowTasks.Snapshot visible=MultiWindowTasks.inspectObserved(current,visibleTasks);
    if(visible.multitask||rememberedWorkspace!=null&&visible.containsOnly(rememberedWorkspace)){workspaceOriginal=rememberedWorkspace!=null&&visible.containsOnly(rememberedWorkspace)?rememberedWorkspace:visible;workspaceCurrent=visible;task=visible.tasks[0];root=num(focused,"taskId");identity0=displayIdentity(0);log("WORKSPACE_SELECT tasks="+Arrays.toString(visible.tasks)+"; native layout retained, no task moves");return;}
   }
   ComponentName top=(ComponentName)field(focused,"topActivity");
@@ -136,14 +153,15 @@ final class LiveB8Task {
    log("HOME_SELECT task="+task+" root="+root+" user="+homeUser+"; actual focused Home, no recent-task fallback");return;
   }
   Object exact=null;
-  for(Object t:(List<?>)call("getTasks",new Class<?>[]{int.class,boolean.class,boolean.class,int.class},64,false,false,0)){
+  for(Object t:visibleTasks){
    int candidate=num(t,"taskId");
    selectionDiagnostic("CANDIDATE",t);selectionMatch(focused,t,top);
    if((top.equals(field(t,"topActivity"))||activityAliasMatch(focused,t,top))&&TaskGuard.exclusive(num(focused,"taskId"),candidate,(int[])field(focused,"childTaskIds"))){if(exact!=null)throw new IllegalStateException("Ambiguous task selection");exact=t;}
   }
   if(exact==null)throw new IllegalStateException("No exclusive matching task");root=num(focused,"taskId");task=num(exact,"taskId");validateRoot(focused);
-  identity0=displayIdentity(0);if(sourceOnly)return;identity1=displayIdentity(1);if(identity0.equals(identity1))throw new IllegalStateException("Physical identity ambiguous");
-  long area0=(long)displayWidth(0)*displayHeight(0),area1=(long)displayWidth(1)*displayHeight(1);if(area0==area1)throw new IllegalStateException("Cannot identify inner/cover geometry");innerIdentity=area0>area1?identity0:identity1;coverIdentity=innerIdentity.equals(identity0)?identity1:identity0;
+  Object primary=displayInfo(0);identity0=displayIdentity(0,primary);peerUser=num(focused,"userId");if(sourceOnly)return;
+  Object secondary=displayInfo(1);identity1=displayIdentity(1,secondary);if(identity0.equals(identity1))throw new IllegalStateException("Physical identity ambiguous");
+  long area0=area(primary),area1=area(secondary);if(area0==area1)throw new IllegalStateException("Cannot identify inner/cover geometry");innerIdentity=area0>area1?identity0:identity1;coverIdentity=innerIdentity.equals(identity0)?identity1:identity0;
   log("SELECT package="+pkg+" task="+task+" root="+root+" top="+top+" D0="+identity0+" D1="+identity1);
  }
  private void verifyDestination(Object r,int destination)throws Exception{
@@ -192,6 +210,35 @@ final class LiveB8Task {
  }
  int taskId(){return task;}
  void moveSelected()throws Exception{move(1);}
+ void moveToFixedPeer(String source,String peer)throws Exception{
+  if(source.equals(peer)||!source.equals(identity0)||!source.equals(displayIdentity(0))||!peer.equals(displayIdentity(1)))
+   throw new IllegalStateException("Physical displays changed before app transfer");
+  Object focused=call("getFocusedRootTaskInfo",new Class<?>[]{});
+  validateRoot(focused);
+  if(num(focused,"taskId")!=root||num(focused,"displayId")!=0||num(focused,"userId")!=peerUser)throw new IllegalStateException("Source foreground changed");
+  identity1=peer;peerReturnRequestedAt=0;
+  move(1);
+ }
+ // A failed Binder reply can follow a successful move. Resolve where the exact
+ // root lives on the next poll. Never bring an unrelated or background app forward.
+ boolean finishPeerMove(String physical)throws Exception{
+  unlocked();
+  if(!physical.equals(displayIdentity(0)))return false;
+  Object r=findRoot();
+  if(r==null)return true;
+  if(num(r,"displayId")==0){pendingReturn=false;return true;}
+  if(!pendingReturn)return true;
+  long now=SystemClock.elapsedRealtime();
+  if(peerReturnRequestedAt>0 && now-peerReturnRequestedAt<500)return false;
+  if(num(r,"userId")!=peerUser){pendingReturn=false;return true;}
+  try{validateRoot(r);}catch(IllegalStateException changed){pendingReturn=false;return true;}
+  Object focused=call("getFocusedRootTaskInfo",new Class<?>[]{});
+  boolean onTop=(boolean)field(r,"visible") && focused!=null &&
+      (num(focused,"taskId")==root || (num(focused,"displayId")==0 && wc(focused,"getActivityType")==2));
+  peerReturnRequestedAt=now;
+  call("moveRootTaskToDisplayOnTopOrBottom",new Class<?>[]{int.class,int.class,boolean.class},root,0,onTop);
+  return false;
+ }
  void selectSourceOnly()throws Exception{sourceOnly=true;try{select();}finally{sourceOnly=false;}}
  // The logical primary carries its existing app when Android swaps the physical
  // displays, exactly as in CoverHandoff (Live Screen). Moving D0 -> D1 first
@@ -216,7 +263,8 @@ final class LiveB8Task {
   Object r=findRoot();verifyDestination(r,1);
   Object c=field(r,"configuration"),w=field(c,"windowConfiguration");verifyLayout(c);Object b=w.getClass().getMethod("getMaxBounds").invoke(w);
   int width=(int)b.getClass().getMethod("width").invoke(b),height=(int)b.getClass().getMethod("height").invoke(b);
-  if(width!=displayWidth(1)||height!=displayHeight(1))throw new IllegalStateException("Destination geometry settling");
+  Object display=displayInfo(1);
+  if(width!=num(display,"logicalWidth")||height!=num(display,"logicalHeight"))throw new IllegalStateException("Destination geometry settling");
   return identity1+":"+width+"x"+height+":"+c;
  }
  private boolean retargeted;
@@ -260,9 +308,12 @@ final class LiveB8Task {
   // Native cover policy may collapse split screen to one of its members. Do not
   // replace that policy or accept a different app/user as part of this animation.
   if(!observed.containsOnly(workspaceOriginal))throw new IllegalStateException("Workspace app membership changed");
-  if(!observed.fits(displayWidth(0),displayHeight(0)))throw new IllegalStateException("Workspace destination bounds pending");
+  Object display=displayInfo(0);
+  if(!expected.equals(displayIdentity(0,display)))throw new IllegalStateException("Workspace physical primary changed");
+  int width=num(display,"logicalWidth"),height=num(display,"logicalHeight");
+  if(!observed.fits(width,height))throw new IllegalStateException("Workspace destination bounds pending");
   workspaceCurrent=observed;task=observed.tasks[0];
-  return expected+":"+displayWidth(0)+"x"+displayHeight(0)+":"+observed.signature;
+  return expected+":"+width+"x"+height+":"+observed.signature;
  }
  String endpointLayout(String expected)throws Exception{
   unlocked();
@@ -301,7 +352,7 @@ final class LiveB8Task {
   if(issue.startsWith("PLACEMENT ")){
    call("moveRootTaskToDisplayOnTopOrBottom",new Class<?>[]{int.class,int.class,boolean.class},root,0,true);
   }else if(issue.startsWith("LAYOUT ")){
-   Object wm=PowerExperiment.service("window","android.view.IWindowManager");
+   Object wm=FrameworkServices.service("window","android.view.IWindowManager");
    if(!eligible.getAsBoolean())return false;
    Class.forName("android.view.IWindowManager").getMethod("updateRotation",boolean.class,boolean.class).invoke(wm,true,true);
   }else return false;

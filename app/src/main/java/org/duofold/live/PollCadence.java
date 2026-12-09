@@ -1,15 +1,22 @@
 package org.duofold.live;
 /** Completion-paced: never queue overlapping Binder polls or catch-up bursts. */
 final class PollCadence {
- static final class Endpoint {
-  int period(long now,float angle,float open,boolean fresh,boolean active){
-   int next=angle<=2?0:angle>=open?1:-1;
-   if(active||!fresh||!Float.isFinite(angle)||next<0)return 16;
-   // A screen-on endpoint is the start of the next fold. The former 100 ms
-   // idle interval delayed discovering motion before any renderer could start.
-   // Screen-off throttling is still applied independently by delay().
-   return 32;
-  }
+ private long endpointSince=-1;
+
+ private int endpointBand;
+ int next(boolean duo,boolean legacyNativeTest,float angle,float open,boolean sessionActive,long now){
+  int band=Float.isFinite(angle)?angle<=2?1:angle>=open?2:0:0;
+  // A live session, unknown input, or movement immediately restores the fast
+  // path. Endpoint heartbeats still update freshness/base state every 32 ms.
+  if(!duo||sessionActive||band==0){endpointSince=-1;endpointBand=band;return period(duo,legacyNativeTest,angle,open);}
+  if(endpointSince<0||band!=endpointBand)endpointSince=now;
+  endpointBand=band;
+  return now-endpointSince>=250?32:4;
+ }
+ static int period(boolean duo,boolean legacyNativeTest,float angle,float open){
+  // Active motion keeps the original cadence. next() only backs off at rest.
+  if(duo||!legacyNativeTest)return 4;
+  return angle<=2||angle>=open?32:16;
  }
  static long delay(boolean interactive, long elapsedMs, boolean urgent) {
   if (urgent && interactive) return 0;

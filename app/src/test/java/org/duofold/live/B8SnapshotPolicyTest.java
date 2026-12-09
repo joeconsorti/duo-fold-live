@@ -14,6 +14,15 @@ public class B8SnapshotPolicyTest {
   assertFalse(B8SnapshotPolicy.currentObservation(3,3,100,99,101));
   assertFalse(B8SnapshotPolicy.currentObservation(3,3,100,0,101));
  }
+ @Test public void queuedOpeningFrameNeedsSameNativeObservationAtSubmit(){
+  assertTrue(B8SnapshotPolicy.sameOpeningEvidence(8,8,8,3,3,5,5));
+  assertFalse(B8SnapshotPolicy.sameOpeningEvidence(8,8,8,3,3,5,6));
+  assertFalse(B8SnapshotPolicy.sameOpeningEvidence(8,8,8,3,4,5,5));
+  assertFalse(B8SnapshotPolicy.sameOpeningEvidence(8,9,8,3,3,5,5));
+  assertFalse(B8SnapshotPolicy.sameOpeningEvidence(8,8,0,3,3,5,5));
+  assertFalse(B8SnapshotPolicy.sameOpeningEvidence(0,0,0,3,3,5,5));
+  assertFalse(B8SnapshotPolicy.sameOpeningEvidence(8,8,8,3,3,-1,-1));
+ }
  @Test public void openingRetainsInnerImageAcrossLogicalRemap(){
   assertTrue(B8SnapshotPolicy.matches(INNER,2448,1848,0,INNER,2448,1848,0));
  }

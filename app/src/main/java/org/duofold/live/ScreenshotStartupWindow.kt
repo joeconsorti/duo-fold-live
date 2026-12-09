@@ -17,6 +17,7 @@ internal class ScreenshotStartupWindow(context:StandaloneService,display:Display
  private val ctx=context.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,null)
  private val displays=context.getSystemService(DisplayManager::class.java)
  private val displayId=display.displayId
+ private val peerMode=FoldingModeSettings.selectedLiveV3(RuntimeSettings.get(context))
  private val wm=ctx.getSystemService(WindowManager::class.java)
  private var added=false
  private val life=OverlayOwner()
@@ -34,15 +35,15 @@ internal class ScreenshotStartupWindow(context:StandaloneService,display:Display
  val rendererRoute:String get()=if(incoming)"live glass SurfaceView incoming D$displayId" else if(composedStamp>0)"opaque composite outgoing D$displayId" else "idle"
  val attached:Boolean get()=added&&view.isAttachedToWindow
  val windowReport:String get()="Secondary window: TYPE_ACCESSIBILITY_OVERLAY (2032); requested alpha=1.0; view alpha=${view.alpha}; attached=$attached; system attributes in window snapshots"
- private fun identity():String=runCatching{Display::class.java.getMethod("getUniqueId").invoke(displays.getDisplay(displayId)).toString()}.getOrDefault("")
+ private fun identity():String=if(peerMode)PanelIdentity.identity(displays.getDisplay(displayId)) else runCatching{Display::class.java.getMethod("getUniqueId").invoke(displays.getDisplay(displayId)).toString()}.getOrDefault("")
  fun refresh(){
   val next=identity()
   if(next!=physical){physical=next;committedStamp=0;pendingStamp=0;view.alpha=0f}
   val frame=HandoffFrames.frame
   val d=displays.getDisplay(displayId)
   inner=d?.mode?.let{minOf(it.physicalWidth,it.physicalHeight).toFloat()/maxOf(it.physicalWidth,it.physicalHeight)>.7f}?:false
-  incoming=!ctx.getSharedPreferences("standalone",0).getBoolean("screenshot_native_test",false)&&ScreenshotRenderPolicy.incoming(frame?.physicalId,next,LiveAngles.dualActive)
-  view.alpha=if((frame!=null&&ScreenshotStartupPolicy.ownsFrame(frame.physicalId,next))||incoming)1f else 0f
+  incoming=(peerMode || !ctx.getSharedPreferences("standalone",0).getBoolean("screenshot_native_test",false)) && (if(peerMode)LiveAngles.dualActive && IncomingAnimationFrame.frame?.physicalId==next else ScreenshotRenderPolicy.incoming(frame?.physicalId,next,LiveAngles.dualActive))
+  view.alpha=if(peerMode || (frame!=null&&ScreenshotStartupPolicy.ownsFrame(frame.physicalId,next))||incoming)1f else 0f
   configuration=android.content.res.Configuration(ctx.resources.configuration)
   if(view.isAttachedToWindow)runCatching{
    val root=View::class.java.getDeclaredMethod("getViewRootImpl").invoke(view)
@@ -71,14 +72,14 @@ internal class ScreenshotStartupWindow(context:StandaloneService,display:Display
    true
   }
   view.setContent{
-   val frame=HandoffFrames.frame?.takeIf{ScreenshotStartupPolicy.ownsFrame(it.physicalId,physical)}
-   SideEffect{composedStamp=frame?.stamp ?: 0L}
-   CompositionLocalProvider(LocalConfiguration provides configuration,LocalHinge provides null){
+   val outgoing=HandoffFrames.frame?.takeIf{ScreenshotStartupPolicy.ownsFrame(it.physicalId,physical)}
+   val frame=outgoing ?: IncomingAnimationFrame.remapFrame?.takeIf{peerMode&&it.physicalId==physical}
+   SideEffect{composedStamp=outgoing?.stamp ?: 0L}
+   CompositionLocalProvider(LocalConfiguration provides configuration){
     Box(Modifier.fillMaxSize()){
-     val input=frame ?: IncomingAnimationFrame.frame?.takeIf{incoming&&it.physicalId==physical}
+     val input=frame ?: IncomingAnimationFrame.frame?.takeIf{(peerMode||incoming)&&it.physicalId==physical}
      if(input!=null){
       DuoLiveShade(object:StandaloneFoldHost{
-       override fun onMovement(){}
        override fun onFrame(active:Boolean,strength:Float){this@ScreenshotStartupWindow.strength=strength}
       },ctx.getSharedPreferences("standalone",0).getFloat("intensity",RenderQuality.DEFAULT_GLASS),innerPanel=inner,frozenFrame=frame,opaqueContent=frame!=null,liveFrame=if(frame==null)input else null)
      }

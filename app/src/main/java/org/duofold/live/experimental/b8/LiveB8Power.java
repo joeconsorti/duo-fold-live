@@ -7,25 +7,41 @@ import java.util.concurrent.Executor;
 
 /** Token-owned live session. No timed recipe or process-kill timer. */
 final class LiveB8Power {
+ static final int ON_LEASE_MS=10000;
  private final IBinder[] tokens={new Binder(),new Binder()};
  private final boolean[] held={false,false};
  private final Object displays,states;
  private final Class<?> dc,sc;
- private final Method override,cancel;
+ private final Method override,cancel,displayInfo;
  private volatile boolean owned;
  private volatile int generation;private int expected=-1,lastRequested=-1;
  volatile boolean canceled;
  LiveB8Power()throws Exception{
-  displays=PowerExperiment.service("display","android.hardware.display.IDisplayManager");
+  displays=FrameworkServices.service("display","android.hardware.display.IDisplayManager");
   dc=Class.forName("android.hardware.display.IDisplayManager");
+  displayInfo=dc.getMethod("getDisplayInfo",int.class);
   override=dc.getMethod("setDisplayStateOverrideWithDisplayId",IBinder.class,int.class,int.class,int.class);
   sc=Class.forName("android.hardware.devicestate.DeviceStateManager");states=sc.getConstructor().newInstance();cancel=sc.getMethod("cancelStateRequest");
  }
- Object info(int id)throws Exception{return dc.getMethod("getDisplayInfo",int.class).invoke(displays,id);}
+ Object info(int id)throws Exception{return displayInfo.invoke(displays,id);}
  static int number(Object o,String name)throws Exception{return o.getClass().getField(name).getInt(o);}
  static String physical(Object o)throws Exception{return String.valueOf(o.getClass().getField("uniqueId").get(o));}
- int primary()throws Exception{Object i=info(0);int w=number(i,"logicalWidth"),h=number(i,"logicalHeight");return Math.min(w,h)/(float)Math.max(w,h)>.7f?1:2;}
- void on()throws Exception{for(int id=0;id<2;id++){held[id]=true;override.invoke(displays,tokens[id],2,id,10000);}}
+ int primary()throws Exception{return primary(info(0));}
+ static int primary(Object i)throws Exception{int w=number(i,"logicalWidth"),h=number(i,"logicalHeight");return Math.min(w,h)/(float)Math.max(w,h)>.7f?1:2;}
+ void on()throws Exception{onWhile(()->true);}
+ void holdOn(int id)throws Exception{
+  held[id]=true;override.invoke(displays,tokens[id],2,id,ON_LEASE_MS);
+ }
+ boolean onWhile(java.util.function.BooleanSupplier eligible)throws Exception{
+  return onWhile(eligible,0);
+ }
+ boolean onWhile(java.util.function.BooleanSupplier eligible,int first)throws Exception{
+  for(int index=0;index<2;index++){
+   if(!eligible.getAsBoolean())return false;
+   holdOn(index==0?first:1-first);
+  }
+  return eligible.getAsBoolean();
+ }
  void park()throws Exception{
   // The selected source is D0. Let its normal power policy run, and stop the
   // unused panel with a short renewable token lease, not a persistent setting.
@@ -48,14 +64,48 @@ final class LiveB8Power {
   });
   sc.getMethod("requestState",rc,Executor.class,cc).invoke(states,request,(Executor)Runnable::run,callback);
  }
+ public static boolean primaryOn(String expected){
+  try{
+   Object dm=FrameworkServices.service("display","android.hardware.display.IDisplayManager");
+   Object d=Class.forName("android.hardware.display.IDisplayManager").getMethod("getDisplayInfo",int.class).invoke(dm,0);
+   return d!=null&&expected.equals(physical(d))&&number(d,"state")==2&&number(d,"committedState")==2;
+  }catch(Exception unavailable){return false;}
+ }
+ static boolean interactiveUnlocked(){
+  try{
+   Object pm=FrameworkServices.service("power","android.os.IPowerManager");
+   Object wm=FrameworkServices.service("window","android.view.IWindowManager");
+   return Boolean.TRUE.equals(Class.forName("android.os.IPowerManager").getMethod("isInteractive").invoke(pm))
+       &&Boolean.FALSE.equals(Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(wm));
+  }catch(Exception unavailable){return false;}
+ }
  static int baseState()throws Exception{return readState(true);}
  int state(boolean base)throws Exception{return readState(base);}
- private static int readState(boolean base)throws Exception{
-  Object sm=PowerExperiment.service("device_state","android.hardware.devicestate.IDeviceStateManager");
-  Object i=Class.forName("android.hardware.devicestate.IDeviceStateManager").getMethod("getDeviceStateInfo").invoke(sm);
+ boolean nativeOrHeldState(int heldState)throws Exception{
+  Object info=stateInfo();
+  int current=identifier(info,false);
+  return current==identifier(info,true)||(heldState>=0&&current==heldState);
+ }
+ // A source-primary request can briefly report native while it activates.
+ boolean sourcePosture(int expected,boolean allowNative)throws Exception{
+  Object info=stateInfo();
+  int base=identifier(info,true),current=identifier(info,false);
+  return base!=0&&(current==expected||allowNative&&current==base);
+ }
+ private static Object stateInfo()throws Exception{
+  Object sm=FrameworkServices.service("device_state","android.hardware.devicestate.IDeviceStateManager");
+  return Class.forName("android.hardware.devicestate.IDeviceStateManager").getMethod("getDeviceStateInfo").invoke(sm);
+ }
+ private static int readState(boolean base)throws Exception{return identifier(stateInfo(),base);}
+ private static int identifier(Object i,boolean base)throws Exception{
   Object s=i.getClass().getField(base?"baseState":"currentState").get(i);
   return (int)s.getClass().getMethod("getIdentifier").invoke(s);
  }
+ boolean atNativeEndpoint(boolean inner)throws Exception{
+  Object i=stateInfo();int endpoint=inner?3:0;
+  return identifier(i,true)==endpoint&&identifier(i,false)==endpoint;
+ }
+ boolean holdsRequestedState()throws Exception{return owned&&!canceled&&state(false)==expected;}
  boolean ready()throws Exception{
   Object a=info(0),b=info(1);
   return a!=null&&b!=null&&!physical(a).equals(physical(b))&&number(a,"state")==2&&number(b,"state")==2&&number(a,"committedState")==2&&number(b,"committedState")==2&&state(false)==expected;
@@ -68,9 +118,13 @@ final class LiveB8Power {
   // Never request a new native/concurrent state from the endpoint check.
   cancel.invoke(states);return true;
  }
- boolean close(){
-  boolean ok=true;try{nativeRelease();}catch(Exception e){ok=false;}
+ boolean clearOnOverrides(){
+  boolean ok=true;
   for(int id=0;id<2;id++)if(held[id])try{override.invoke(displays,tokens[id],0,id,-1);held[id]=false;}catch(Exception e){ok=false;}
   return ok;
+ }
+ boolean close(){
+  boolean released=true;try{nativeRelease();}catch(Exception e){released=false;}
+  return clearOnOverrides()&&released;
  }
 }

@@ -31,7 +31,7 @@ class DuoTileService:TileService(),SharedPreferences.OnSharedPreferenceChangeLis
   }
   try{
    prefs.edit().putBoolean("enabled",!wasEnabled).apply()
-   startForegroundService(Intent(this,FoldBackgroundService::class.java))
+   FoldBackgroundService.refresh(this)
    StandaloneService.instance?.restart()
   }catch(error:Exception){
    prefs.edit().putBoolean("enabled",wasEnabled).apply()

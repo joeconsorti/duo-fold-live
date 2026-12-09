@@ -4,20 +4,26 @@ import android.os.SystemClock;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+import org.duofold.live.DiagnosticWindow;
 
 /** Bounded, local recovery evidence. No screenshots, uploads, or repeated dumpsys loop. */
 final class LiveB8Evidence {
- private volatile String recovered="Recovery collection pending";
- private final String boot=read(new File("/proc/sys/kernel/random/boot_id"),256).trim();
- LiveB8Evidence(File root,boolean collect){
-  if(!collect){recovered="Recovery collector disabled in host tests";return;}
-  File[] dirs=root.listFiles(f->f.isDirectory()&&f.getName().startsWith("duo-live-b8-"+android.os.Process.myUid()+"-"));
+ private static final ThreadPoolExecutor writer=new ThreadPoolExecutor(0,1,5,TimeUnit.SECONDS,
+     new ArrayBlockingQueue<>(128),r->{Thread t=new Thread(r,"duo-b8-evidence");t.setDaemon(true);return t;},
+     new ThreadPoolExecutor.DiscardPolicy());
+ private volatile String recovered="No recovery capture in this process";
+ private String boot;
+ private final File root;
+ private final boolean collect;
+ LiveB8Evidence(File root,boolean collect){this.root=root;this.collect=collect;}
+ private void recover(File current){
+  boot=read(new File("/proc/sys/kernel/random/boot_id"),256).trim();
+  File[] dirs=root.listFiles(f->!f.equals(current)&&f.isDirectory()&&f.getName().startsWith("duo-live-b8-"+android.os.Process.myUid()+"-"));
   if(dirs!=null)Arrays.sort(dirs,Comparator.comparingLong((File f)->{
    File journal=new File(f,"live-journal.txt");return journal.isFile()?journal.lastModified():f.lastModified();
   }));
   final File previous=dirs!=null&&dirs.length>0?dirs[dirs.length-1]:null;
-  Thread t=new Thread(()->{
    StringBuilder out=new StringBuilder("Recovery evidence: build="+org.duofold.live.BuildConfig.VERSION_NAME+" bootId="+boot+" shellPid="+android.os.Process.myPid()+" elapsed="+SystemClock.elapsedRealtime()+" wallMs="+System.currentTimeMillis()+"\n");
    if(previous!=null)out.append("Previous session ").append(previous.getName()).append(" (may precede this version):\n").append(read(new File(previous,"live-journal.txt"),16000));
    if(previous!=null&&new File(previous,"recovery-after-restart.txt").isFile())out.append("\nPreviously saved recovery for that session (historical):\n").append(read(new File(previous,"recovery-after-restart.txt"),32*1024));
@@ -36,17 +42,25 @@ final class LiveB8Evidence {
     }
    }
    recovered=out.toString();
-  },"duo-b8-recovery");t.setDaemon(true);t.start();
+
  }
  String report(){return recovered;}
- synchronized void record(File dir,String message){
-  if(dir==null)return;
+ void record(File dir,String message){
+  if(!collect||dir==null||!DiagnosticWindow.active())return;
+  long stamp=SystemClock.elapsedRealtime(),wall=System.currentTimeMillis(),until=DiagnosticWindow.deadline();
+  writer.execute(()->{
+   if(until!=DiagnosticWindow.deadline()||!DiagnosticWindow.active())return;
+   if(boot==null)recover(dir);
+   append(dir,message,stamp,wall);
+  });
+ }
+ private void append(File dir,String message,long stamp,long wall){
   File journal=new File(dir,"live-journal.txt");
   try{
    if(journal.length()>128*1024){File old=new File(dir,"live-journal.previous.txt");if(old.exists())old.delete();if(!journal.renameTo(old))return;}
    String[] fds=new File("/proc/self/fd").list(),threads=new File("/proc/self/task").list();
    Runtime rt=Runtime.getRuntime();
-   try(FileWriter w=new FileWriter(journal,true)){w.write("wall="+System.currentTimeMillis()+" elapsed="+SystemClock.elapsedRealtime()+" boot="+boot+" build="+org.duofold.live.BuildConfig.VERSION_NAME+" pid="+android.os.Process.myPid()+" fds="+(fds==null?-1:fds.length)+" threads="+(threads==null?-1:threads.length)+" javaUsed="+(rt.totalMemory()-rt.freeMemory())+" "+message+"\n");}
+   try(FileWriter w=new FileWriter(journal,true)){w.write("wall="+wall+" elapsed="+stamp+" boot="+boot+" build="+org.duofold.live.BuildConfig.VERSION_NAME+" pid="+android.os.Process.myPid()+" fds="+(fds==null?-1:fds.length)+" threads="+(threads==null?-1:threads.length)+" javaUsed="+(rt.totalMemory()-rt.freeMemory())+" "+message+"\n");}
   }catch(IOException ignored){}
  }
  private static String read(File f,int cap){

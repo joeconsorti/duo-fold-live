@@ -8,5 +8,8 @@ final class FoldImageBudget {
  boolean available(boolean ended){return ended?tail<20&&tailBytes<TAIL_BYTES:moving<240&&movingBytes<MOVING_BYTES;}
  void attempt(boolean ended){if(ended)tail++;else moving++;}
  void saved(boolean ended,long bytes){if(ended)tailBytes+=Math.max(0,bytes);else movingBytes+=Math.max(0,bytes);}
+ static String startupStage(boolean flashCapture,int attempt){
+  return flashCapture && attempt%2==0 ? "V2_OUTGOING" : "V2_DESTINATION";
+ }
  static boolean inner(int w,int h){return w>0&&h>0&&Math.min(w,h)/(float)Math.max(w,h)>.7f;}
 }

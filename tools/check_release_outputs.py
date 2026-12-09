@@ -21,6 +21,7 @@ for variant in variants:
     assert tests, f'No test results for {task}'
     counts = {k: sum(int(ET.parse(p).getroot().get(k, 0)) for p in tests) for k in ('tests','failures','errors','skipped')}
     print(task, counts)
+    assert counts['tests'] > counts['skipped'], f'No release unit tests executed for {task}'
     assert counts['failures'] == counts['errors'] == 0
 assert Path('PRIVACY.md').read_text() == Path('app/src/main/assets/privacy.txt').read_text()
 print('PASS:', ', '.join(variants), 'audited; embedded privacy policy matches published source')

@@ -1,0 +1,1 @@
+package org.duofold.live;import android.os.*;public class LiveAngles {public static boolean effectAllowed=true;public static Bundle metadata;public static IBinder captureBinder(){return (code,p,r,flags)->{if(code!=18)throw new AssertionError("prefetch discovery is read only");r.bundle=metadata;return true;};}}

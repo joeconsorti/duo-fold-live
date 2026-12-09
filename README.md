@@ -1,8 +1,8 @@
 ![DuoFold Live](docs/assets/duofold-live-logo.svg)
 
-# Duo Fold Live · 3.6.0
+# Duo Fold Live · 3.6.1
 
-**Current official release: 3.6.0 (reconstructed source).** Occasional unlock wallpaper flashing remains a known issue. For Keep Awake, disable Samsung’s “Lock when folded”; see troubleshooting. [Rollback baseline and release history](KNOWN_WORKING_BUILD.md).
+**Current official release is 3.6.1 (reconstructed source).** Occasional unlock wallpaper flashing remains a known issue. For Keep Awake, disable Samsung’s “Lock when folded”; see troubleshooting. [Rollback baseline and release history](KNOWN_WORKING_BUILD.md).
 
 ## 📺 Step-by-step installation tutorial
 **New here? [Watch the full setup walkthrough on YouTube](https://www.youtube.com/watch?v=8Ucm7ceBDN4).**
@@ -11,11 +11,17 @@ Created by a Duo Fold Live user—not by me. Huge thanks for putting this togeth
 
 An iPhone Duo-inspired folding animation for the **Samsung Galaxy Z Fold 8**, with windowed glass, live cover previews, and smooth black fades around Samsung’s display handoff. Free and open source. Runs over One UI and ordinary apps without replacing your launcher.
 
-**[Download 3.6.0](https://github.com/joeconsorti/duo-fold-live/releases/latest)** · [3.6.0 release notes](https://github.com/joeconsorti/duo-fold-live/releases/tag/v3.6.0) · [Report an issue](https://github.com/joeconsorti/duo-fold-live/issues)
+**[Download 3.6.1](https://github.com/joeconsorti/duo-fold-live/releases/latest)** · [3.6.1 release notes](https://github.com/joeconsorti/duo-fold-live/releases/tag/v3.6.1) · [Report an issue](https://github.com/joeconsorti/duo-fold-live/issues)
 
 # PHONE STUCK IN PORTRAIT OR LANDSCAPE?
 
-Open **Duo Fold Live**, turn **Enable animation** off, then use **Auto-rotate recovery → Repair auto-rotate** on the main settings screen. Shizuku must be running and authorized (or root access authorized). The repair releases rotation overrides and enables auto-rotate on both screens. If it says a hold is still releasing, keep animation off and retry. Test rotation on both screens before turning animation back on. If either remains stuck, keep animation off and share the repair result and **Copy status report** in [issue #30](https://github.com/joeconsorti/duo-fold-live/issues/30).
+Open **Duo Fold Live**, turn **Enable animation** off, then use **Settings → Auto-rotate recovery → Repair auto-rotate**. Shizuku must be running and authorized (or root access authorized). The repair releases rotation overrides and enables auto-rotate on both screens. If it says a hold is still releasing, keep animation off and retry. Test rotation on both screens before turning animation back on. If either remains stuck, keep animation off and share the repair result and **Copy status report** in [issue #30](https://github.com/joeconsorti/duo-fold-live/issues/30).
+
+## What's new in 3.6.1
+
+Live Screen V2 starts preparing the outgoing image at the first degree of fold or unfold movement. After a partial fold settles, Duo covers the idle panel in black and removes that layer when movement resumes. The regular V2 animation runs without a persistent status notification.
+
+Use **Customize** for Live Screen V2 and **Settings → Legacy animation styles** for the earlier modes. The public APK updates a public 3.6.0 installation in place. If you have Cloud Test installed alongside it, turn animation off in Cloud Test before enabling the public app. [Release notes](docs/3.6.1-CHANGELOG.md).
 
 ## What's new in 3.6.0
 
@@ -81,9 +87,7 @@ The app guides setup. Samsung’s interactive wallpaper and Shizuku running in A
 
 ### Folding Animation Style
 
-The top selector offers **Duo Mode** (the renamed Screenshot Mode, default) and
-**Live Screen Mode (Legacy)**. Both use **Windowed Glass**. Duo is selected once
-on install/upgrade; any later explicit mode selection survives restarts.
+**Live Screen V2** is the default for new GitHub installs. The **Customize** tab contains its controls. **Duo Mode** and **Live Screen Mode (Legacy)** are available in **Settings → Legacy animation styles**.
 
 Duo Mode uses coordinated app snapshots, native app placement and shared gyro
 controls. See [3.5.9 release notes](docs/3.5.9-reconstructed-CHANGELOG.md).
@@ -190,10 +194,10 @@ Tips do not unlock features or promise fixes. Bug reports, testing, and pull req
 
 Install JDK 17, Android SDK platform 36, and Android build tools. Set `ANDROID_HOME` or a local `sdk.dir` in `local.properties`.
 
-The stable 3.6.0 reconstructed source is tagged **v3.6.0**. Check out that tag to reproduce this release.
+The stable 3.6.1 reconstructed source is tagged **v3.6.1**. Check out that tag to reproduce this release.
 
 ```sh
-git checkout v3.6.0
+git checkout v3.6.1
 ./gradlew testGithubReleaseUnitTest lintGithubRelease assembleGithubRelease
 ```
 

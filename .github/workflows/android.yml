@@ -56,8 +56,8 @@ jobs:
           import os, re
           from pathlib import Path
           p = Path('app/build.gradle.kts')
-          if not re.search(r'versionName\s*=\s*"(?:[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+(?:-reconstructed)?|3\.5\.[012345678]|3\.5\.9-reconstructed|3\.6\.0-reconstructed)"', p.read_text()):
-              raise SystemExit('Release policy: only alpha versions and owner-approved stable versions through 3.6.0-reconstructed are allowed')
+          if not re.search(r'versionName\s*=\s*"(?:[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+(?:-reconstructed)?|3\.5\.[012345678]|3\.5\.9-reconstructed|3\.6\.0-reconstructed|3\.6\.1(?:-reconstructed)?)"', p.read_text()):
+              raise SystemExit('Release policy: only alpha versions and owner-approved stable versions through 3.6.1 are allowed')
           current = int(re.search(r'\bversionCode\s*=\s*(\d+)', p.read_text()).group(1))
           code = max(current, 1000 + int(os.environ['GITHUB_RUN_NUMBER']))
           text, count = re.subn(r'\bversionCode\s*=\s*\d+', f'versionCode = {code}', p.read_text())
@@ -113,12 +113,19 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
           mkdir -p dist
           tools="$ANDROID_HOME/build-tools/35.0.0"
+          version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          code=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
           apk="dist/Duo-Fold-Live-github-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
+          if [[ "$GITHUB_REF_NAME" == main && ${version%-reconstructed} == 3.6.1 ]]; then
+            apk="dist/Duo-Fold-Live-3.6.1.apk"
+          fi
           "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/github/release/app-github-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/apk-signature.txt"
           # Retain the signing identity of the existing public v3.5.8 APK.
           grep -Fqx 'Signer #1 certificate SHA-256 digest: b73c9f53f4500766d94e42dcd7f965d0988a8f9888f0be85243e0c031eacecdc' "$RUNNER_TEMP/apk-signature.txt"
+          package_line=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
+          [[ "$package_line" == "package: name='org.duofold.live' versionCode='$code' versionName='$version'"* ]]
           "$tools/zipalign" -c -P 16 4 "$apk"
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
 
@@ -131,8 +138,13 @@ jobs:
           printf 'Automated build of %s at %s.\nVersion code: %s\n' \
             "$GITHUB_REF_NAME" "$GITHUB_SHA" "$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)" > "$RUNNER_TEMP/release-notes.txt"
           version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
-          if [ -f "docs/$version-CHANGELOG.md" ]; then
-            cat "docs/$version-CHANGELOG.md" >> "$RUNNER_TEMP/release-notes.txt"
+          changelog="docs/$version-CHANGELOG.md"
+          if [[ ${version%-reconstructed} == 3.6.1 ]]; then
+            changelog=docs/3.6.1-CHANGELOG.md
+            test -s "$changelog"
+          fi
+          if [ -f "$changelog" ]; then
+            cat "$changelog" >> "$RUNNER_TEMP/release-notes.txt"
           fi
           release_flags=(--prerelease --latest=false)
           # Owner approved alpha.7 plus the three default changes as 3.5.2.
@@ -175,7 +187,14 @@ jobs:
             title="Duo Fold Live 3.6.0"
             release_flags=(--latest)
           fi
-          gh release create "$tag" dist/Duo-Fold-Live-github-*.apk dist/SHA256SUMS.txt \
+          # Promote the Alpha 66 feature set to the public update channel.
+          if [[ ${version%-reconstructed} == 3.6.1 ]]; then
+            if [[ "$GITHUB_REF_NAME" != main ]]; then exit 0; fi
+            tag="v3.6.1"
+            title="Duo Fold Live 3.6.1"
+            release_flags=(--latest)
+          fi
+          gh release create "$tag" dist/*.apk dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "${title:-Duo Fold Live $version}" "${release_flags[@]}" \
             --notes-file "$RUNNER_TEMP/release-notes.txt"

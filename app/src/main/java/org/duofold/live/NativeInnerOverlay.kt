@@ -24,9 +24,8 @@ internal class NativeInnerOverlay(service:StandaloneService,display:Display,inte
   view.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   view.viewTreeObserver.addOnDrawListener{draws++}
   view.setContent{
-   CompositionLocalProvider(LocalConfiguration provides context.resources.configuration,LocalHinge provides null){
+   CompositionLocalProvider(LocalConfiguration provides context.resources.configuration){
     DuoLiveShade(object:StandaloneFoldHost{
-     override fun onMovement(){}
      override fun onFrame(active:Boolean,strength:Float){this@NativeInnerOverlay.strength=strength}
     },intensity,true)
    }

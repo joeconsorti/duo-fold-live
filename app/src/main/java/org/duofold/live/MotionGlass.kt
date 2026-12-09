@@ -23,7 +23,7 @@ internal object MotionGlass : SensorEventListener {
  private val startup=MotionBaselineGate()
  private val history=java.util.ArrayDeque<String>()
  private var lastTraceNs=0L
- private fun trace(message:String){if(history.size>=200)history.removeFirst();history.addLast("${SystemClock.elapsedRealtime()}: $message")}
+ private fun trace(message:String){if(!DiagnosticWindow.active())return;if(history.size>=200)history.removeFirst();history.addLast("${SystemClock.elapsedRealtime()}: $message")}
  private var angle=Float.NaN
  private var innerEnabled=false
  private var coverEnabled=false
@@ -49,7 +49,8 @@ internal object MotionGlass : SensorEventListener {
   innerEnabled=p.getBoolean("motion_glass",true)
   coverEnabled=p.getBoolean("motion_glass_cover_enabled",false)
   val enabled=innerEnabled || coverEnabled
-  val allowed=enabled && usable && p.getBoolean("enabled",false) && !p.getBoolean("dual",false) && LiveAngles.fresh() && LiveAngles.effectAllowed && angle.isFinite()
+  val validPose=if(running)LiveAngles.poseAvailable() else LiveAngles.fresh()
+  val allowed=enabled && usable && p.getBoolean("enabled",false) && !p.getBoolean("dual",false) && validPose && LiveAngles.effectAllowed && angle.isFinite()
   val open=FoldThreshold.sanitize(p.getFloat("open_threshold",172f));returnOpen=open
   val wanted=allowed && angle>p.getFloat("closed_threshold",2f) && angle<open
   val legacyStrength=MotionGlassMath.safe(p.getFloat("motion_glass_projection_strength",1f),1f,0f,2f)
@@ -113,7 +114,7 @@ internal object MotionGlass : SensorEventListener {
   val sign=if(invert)-1f else 1f
   x=MotionGlassMath.smooth(x,MotionGlassMath.offset(MotionGlassMath.deadZone(delta[2]),.5f)*sign,dt,smoothing)
   y=MotionGlassMath.smooth(y,-MotionGlassMath.offset(MotionGlassMath.deadZone(delta[1]),.5f)*sign,dt,smoothing)
-  if(event.timestamp-lastTraceNs>=200_000_000L){lastTraceNs=event.timestamp;trace("SAMPLE hinge=$angle; tiltDeg=${delta[2]*57.29578f},${delta[1]*57.29578f}; x=$x y=$y; deliveryMs=${(SystemClock.elapsedRealtimeNanos()-event.timestamp)/1_000_000}")}
+  if(DiagnosticWindow.active()&&event.timestamp-lastTraceNs>=200_000_000L){lastTraceNs=event.timestamp;trace("SAMPLE hinge=$angle; tiltDeg=${delta[2]*57.29578f},${delta[1]*57.29578f}; x=$x y=$y; deliveryMs=${(SystemClock.elapsedRealtimeNanos()-event.timestamp)/1_000_000}")}
   listeners.forEach{it()}
  }
  fun offset(rotation:Int,out:FloatArray,inner:Boolean){

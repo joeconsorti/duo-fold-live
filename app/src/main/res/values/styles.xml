@@ -1,8 +1,8 @@
 <resources>
- <string name="service_description">Draws hinge-driven edge shading over your live wallpaper and apps. Does not capture screenshots, read screen text, perform touches or use the internet.</string>
+ <string name="service_description">Shows the fold animation over your apps. With a custom photo, Duo captures your unlocked Home screen to keep icons visible. Processing stays on your device.</string>
  <style name="Theme.Standalone" parent="android:style/Theme.Material.NoActionBar">
   <item name="android:windowLightStatusBar">false</item>
-  <item name="android:windowBackground">#101818</item>
+  <item name="android:windowBackground">#0B0E14</item>
   <item name="android:fontFamily">sans</item>
   <item name="android:colorAccent">#8CCDC7</item>
  </style>

@@ -15,7 +15,8 @@ public final class B8PanelGeometryTest {
   size(d,1248,1972,"cover bounds refresh with unchanged identity/mode/rotation and no display event");
   check(d.reads==2,"each call measures current geometry");
   check("1248,1972".equals(c.prefs.values.get("cover:1248x1972:0")),"fresh ON bounds replace saved transient bounds");
-  int writes=c.prefs.writes;size(d,1248,1972,"steady ON measurement");
+  int writes=c.prefs.writes,reads=c.prefs.reads;size(d,1248,1972,"steady ON measurement");
+  check(c.prefs.reads==reads,"steady ON observations skip preference reads");
   check(c.prefs.writes==writes,"identical observations do not rewrite preferences");
   d.state=1;d.width=2448;d.height=1848;
   size(d,1248,1972,"OFF prewarm can use saved panel dimensions");

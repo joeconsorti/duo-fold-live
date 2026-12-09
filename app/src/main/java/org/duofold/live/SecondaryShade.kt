@@ -56,14 +56,13 @@ internal class SecondaryShade(private val service:AccessibilityService,display:D
   view.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   view.viewTreeObserver.addOnDrawListener{draws++;if(draws==1)event("Frozen ${if(inner) "inner" else "cover"} first draw on display ${display.displayId}")}
   view.setContent {
-   CompositionLocalProvider(LocalConfiguration provides context.resources.configuration,LocalHinge provides null){
+   CompositionLocalProvider(LocalConfiguration provides context.resources.configuration){
     val frozen=HandoffFrames.forPanel(inner)
     Box(Modifier.fillMaxSize().background(if(nativeContent)androidx.compose.ui.graphics.Color.Transparent else androidx.compose.ui.graphics.Color.Black)){
      if(blackOnly){
       // Opaque black only: no wallpaper, frozen frame, or mirrored content.
      }else if(nativeContent){
       DuoLiveShade(object:StandaloneFoldHost{
-       override fun onMovement(){}
        override fun onFrame(active:Boolean,strength:Float){this@SecondaryShade.strength=strength}
       },intensity,true)
      }else if(preview){
@@ -80,7 +79,6 @@ internal class SecondaryShade(private val service:AccessibilityService,display:D
        if(!frostedReflection && leftStarted && left.value>0 && coverAspect<.7f){
         Box(Modifier.offset(regionX,regionY).width(left).height(regionHeight)){
          DuoLiveShade(object:StandaloneFoldHost{
-          override fun onMovement(){}
           override fun onFrame(active:Boolean,strength:Float){}
          },intensity,false,reflectedCover=true)
         }
@@ -89,7 +87,6 @@ internal class SecondaryShade(private val service:AccessibilityService,display:D
      }else if(frozen!=null){
       Image(frozen.bitmap.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
       DuoLiveShade(object:StandaloneFoldHost{
-       override fun onMovement(){}
        override fun onFrame(active:Boolean,strength:Float){this@SecondaryShade.strength=strength}
       },intensity,inner,frozen)
      }

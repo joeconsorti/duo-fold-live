@@ -16,10 +16,7 @@ final class HomeNativeCapture {
       CaptureCompletion<Object> back=new CaptureCompletion<>(HomeNativeCapture::releaseShot)){
    long deadline=SystemClock.elapsedRealtime()+250;
    for(int i=0;i<2;i++){
-    Object b=api.constructor.newInstance();
-    api.builder.getMethod("setSourceCrop",Rect.class).invoke(b,new Rect(0,0,w,h));
-    api.builder.getMethod("setFrameScale",float.class).invoke(b,Math.min(1f,1440f/Math.max(w,h)));
-    api.builder.getMethod("setExcludeLayers",SurfaceControl[].class).invoke(b,(Object)excluded);
+    Object b=api.argsBuilder(new Rect(0,0,w,h),Math.min(1f,1440f/Math.max(w,h)),excluded);
     // Only the validation probe is owner-filtered. A replacement photo can
     // belong to a different UID than the registered live wallpaper. Filtering
     // the displayed image to that wallpaper UID exposes the underlying live
@@ -28,7 +25,7 @@ final class HomeNativeCapture {
     CaptureCompletion<Object> completion=i==0?front:back;
     callbacks[i]=api.statusCallback?(java.util.function.ObjIntConsumer<Object>)completion::accept:(java.util.function.Consumer<Object>)(item->completion.accept(item,0));
     listeners[i]=api.listenerConstructor.newInstance(callbacks[i]);
-    api.capture.invoke(wm,display,api.builder.getMethod("build").invoke(b),listeners[i]);
+    api.capture.invoke(wm,display,api.build.invoke(b),listeners[i]);
    }
    launcher=copyOwnedShot(front.await(Math.max(0,deadline-SystemClock.elapsedRealtime())));
    // A faded launcher fails this attempt on either panel. The completion owns

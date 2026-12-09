@@ -3,6 +3,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.os.*
 internal class FoldAwakeGuard(private val context:Context){
+ private val prefs=context.getSharedPreferences("standalone",0)
  private val main=Handler(Looper.getMainLooper())
  private val power=context.getSystemService(PowerManager::class.java)
  private val keyguard=context.getSystemService(KeyguardManager::class.java)
@@ -15,12 +16,21 @@ internal class FoldAwakeGuard(private val context:Context){
  private var episode=0L
  private var lock:PowerManager.WakeLock?=null
  private val baseListener=LiveAngles.BaseListener{base->physicalEpisode.observe(base)}
- private val listener=LiveAngles.Listener{angle,_->val base=LiveAngles.freshPhysicalBase();main.post{sample(angle,base)}}
+ private val listener=LiveAngles.Listener{angle,_->
+  // Hinge callbacks arrive on the main thread. With the guard off and no active
+  // episode, only the reference angle used on a later opt-in needs updating.
+  if(until==0L && !FoldAwakeDefault.enabled(prefs)){
+   if(angle.isFinite() && LiveAngles.fresh()){previous=angle;peak=angle}
+  }else{
+   val base=LiveAngles.freshPhysicalBase()
+   main.post{sample(angle,base)}
+  }
+ }
  fun start(){LiveAngles.addBase(baseListener);LiveAngles.add(listener)}
  private fun sample(angle:Float,base:Int){
   if(!LiveAngles.fresh() || !angle.isFinite())return
   val now=SystemClock.uptimeMillis()
-  val enabled=RuntimeConsent.ready(context) && FoldAwakeDefault.enabled(context) && context.getSharedPreferences("standalone",0).getBoolean("enabled",false)
+  val enabled=RuntimeConsent.ready(context) && FoldAwakeDefault.enabled(prefs) && prefs.getBoolean("enabled",false)
   if(!enabled){release();previous=angle;peak=angle;return}
   if(blocked && (angle>=172f || angle>lowest+5f)){blocked=false;peak=angle}
   if(!peak.isFinite() || angle>peak)peak=angle
@@ -43,7 +53,7 @@ internal class FoldAwakeGuard(private val context:Context){
  }
  private val tick=object:Runnable{override fun run(){
   if(until==0L)return
-  if(!RuntimeConsent.ready(context) || !FoldAwakeDefault.enabled(context) || SystemClock.uptimeMillis()>=until || !context.getSharedPreferences("standalone",0).getBoolean("enabled",false)){blocked=true;release();return}
+  if(!RuntimeConsent.ready(context) || !FoldAwakeDefault.enabled(prefs) || SystemClock.uptimeMillis()>=until || !prefs.getBoolean("enabled",false)){blocked=true;release();return}
   if(!power.isInteractive && !pending && !attempted){
    pending=true;attempted=true
    val expectedEpisode=episode

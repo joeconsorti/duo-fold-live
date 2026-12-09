@@ -1,0 +1,1 @@
+package org.duofold.live;public class GlassEffectSettings {public static final GlassEffectSettings INSTANCE=new GlassEffectSettings();public static int bufferDimension(android.content.SharedPreferences p,int n,int percent){return percent;}}

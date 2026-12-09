@@ -18,7 +18,7 @@ public final class HomeCaptureSource {
  public final String physical;private final UiAutomation automation;private final String launcher;
  private HomeCaptureSource(Bitmap bitmap,Rect crop,Display d,Point size,UiAutomation a,String pkg)throws Exception{
   wallpaper=bitmap;this.crop=crop;width=size.x;height=size.y;rotation=d.getRotation();automation=a;launcher=pkg;
-  physical=String.valueOf(Display.class.getMethod("getUniqueId").invoke(d));
+  physical=PhotoDisplay.physical(d);
  }
  public static HomeCaptureSource current()throws Exception{
   if(Looper.myLooper()!=Looper.getMainLooper())throw new IllegalStateException("Main thread required");

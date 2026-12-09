@@ -3,6 +3,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class B8FramePipelineTest {
+ @Test public void bufferWaitIgnoresLatchCompletionAndInputUntilRelease(){
+  B8FramePipeline p=new B8FramePipeline();long a=p.begin(100);p.submitted(a);
+  long miss=p.begin(108);p.discard(miss);p.awaitBuffer();
+  assertFalse(p.canBegin());p.latched(a);assertFalse(p.canBegin());
+  assertTrue(p.complete(a));assertFalse(p.canBegin());
+  p.bufferAvailable();assertTrue(p.canBegin());
+  long b=p.begin(116);p.bufferAvailable();assertFalse(p.canBegin());
+  p.submitted(b);assertTrue(p.canBegin());
+ }
+ @Test public void releaseNeverBypassesOutstandingPresentationLimit(){
+  B8FramePipeline p=new B8FramePipeline();long a=p.begin(100);p.submitted(a);
+  long b=p.begin(108);p.submitted(b);p.awaitBuffer();p.bufferAvailable();
+  assertFalse(p.canBegin());assertTrue(p.complete(a));assertTrue(p.canBegin());
+  assertTrue(p.contains(b));
+ }
+ @Test public void submissionAllowsNextVsyncWithoutWaitingForLatch(){
+  B8FramePipeline p=new B8FramePipeline();long a=p.begin(100);
+  assertFalse(p.canBegin());p.submitted(a);assertTrue(p.canBegin());
+  assertTrue(p.pending());assertEquals(8,p.oldestAge(108));
+  long b=p.begin(108);p.submitted(b);assertFalse(p.canBegin());
+  // Delayed or duplicate latch callbacks cannot remove the outstanding bound.
+  p.latched(a);p.latched(b);assertFalse(p.canBegin());
+  assertTrue(p.complete(a));assertTrue(p.canBegin());
+  long c=p.begin(116);p.submitted(b);p.latched(a);assertFalse(p.canBegin());
+  p.discard(c);assertTrue(p.complete(b));assertFalse(p.pending());
+ }
  @Test public void latchAllowsOverlapWhileCompletionRemainsIndependent(){
   B8FramePipeline p=new B8FramePipeline();long a=p.begin(100);
   assertFalse(p.canBegin());p.latched(a);assertTrue(p.canBegin());

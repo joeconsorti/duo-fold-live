@@ -12,8 +12,12 @@ internal object FoldAwakeDefault {
  private var epoch=0L
  private val main=Handler(Looper.getMainLooper())
  @JvmField var status="Keep-awake off"
+ private val updates=kotlinx.coroutines.flow.MutableStateFlow(status)
+ val statusUpdates: kotlinx.coroutines.flow.StateFlow<String> get()=updates
+ private fun report(message:String){ status=message; updates.value=message }
  private fun prefs(c:Context)=c.getSharedPreferences("standalone",0)
- @JvmStatic fun enabled(c:Context)=prefs(c).getBoolean("keep_awake_opt_in",false)&&prefs(c).getBoolean("auto_keep_cover_awake",false)
+ fun enabled(prefs:android.content.SharedPreferences)=prefs.getBoolean("keep_awake_opt_in",false)&&prefs.getBoolean("auto_keep_cover_awake",false)
+ @JvmStatic fun enabled(c:Context)=enabled(prefs(c))
  @JvmStatic fun persist(c:Context){
   // Earlier builds forced this on. Ask once instead of treating that forced value as consent.
   if(!prefs(c).contains("keep_awake_opt_in"))prefs(c).edit().putBoolean("keep_awake_opt_in",false).putBoolean("auto_keep_cover_awake",false).commit()
@@ -28,10 +32,10 @@ internal object FoldAwakeDefault {
   persist(context)
   val p=prefs(context);val on=enabled(context)&&RuntimeConsent.ready(context)
   val original=p.getString("fold_setting_original",null)
-  if(!on&&original==null){status="Keep-awake off; Samsung fold-lock setting is unchanged";return}
+  if(!on&&original==null){report("Keep-awake off; Samsung fold-lock setting is unchanged");return}
   if(pending||SystemClock.elapsedRealtime()<nextAttempt)return
   if(!runCatching{PrivilegedAccess.pingBinder()&&PrivilegedAccess.checkSelfPermission()==0}.getOrDefault(false)){
-   status=if(on)"Keep-awake waiting for authorization" else "Keep-awake off; restoration pending. Reconnect Shizuku and reopen Privacy & controls, or change Lock when folded in Samsung Settings."
+   report(if(on)"Keep-awake waiting for authorization" else "Keep-awake off; restoration pending. Reconnect Shizuku and reopen Privacy & controls, or change Lock when folded in Samsung Settings.")
    return
   }
   pending=true
@@ -43,11 +47,11 @@ internal object FoldAwakeDefault {
    if(result.getBoolean("ok")){
     if(action=="read")p.edit().putString("fold_setting_original",result.getString("value")).commit()
     if(action=="restore")p.edit().remove("fold_setting_original").commit()
-    status=if(action=="restore")"Keep-awake off; ${result.getString("value")}" else "Keep-awake: ${result.getString("value") }"
+    report(if(action=="restore")"Keep-awake off; ${result.getString("value")}" else "Keep-awake: ${result.getString("value") }")
     nextAttempt=SystemClock.elapsedRealtime()+if(action=="read"||expectedEpoch!=epoch)0L else 300000L
     if(action=="read"||expectedEpoch!=epoch)main.post{tick(context)}
    }else{
-    status="Keep-awake ${if(on)"verification" else "restoration"} pending: ${result.getString("error")}. Reopen Privacy & controls to retry."
+    report("Keep-awake ${if(on)"verification" else "restoration"} pending: ${result.getString("error")}. Reopen Privacy & controls to retry.")
     nextAttempt=SystemClock.elapsedRealtime()+15000L
     // Finish a stop issued during an in-flight helper operation without restarting the service.
     if(result.getBoolean("busy"))main.postDelayed({nextAttempt=0;tick(context)},1000)

@@ -13,6 +13,7 @@ public final class RootHelpers {
   if(name.equals(DisplaySettingsService.class.getName()))return Display.class;
   if(name.equals(FoldWakeService.class.getName()))return Wake.class;
   if(name.equals(WallpaperSetupService.class.getName()))return WallpaperSetup.class;
+  if(name.equals(FlashTraceService.class.getName()))return Flash.class;
   if(name.equals(HostLauncher.class.getName()))return Wallpaper.class;
   if(name.equals(CameraContinuityService.class.getName()))return Camera.class;
   throw new IllegalArgumentException("Unsupported root helper: "+name);
@@ -45,6 +46,11 @@ public final class RootHelpers {
   private HostLauncher helper;
   @Override public IBinder onBind(Intent i){if(helper==null)helper=new HostLauncher();return helper;}
   @Override public void onDestroy(){if(helper!=null)helper.closeRoot();super.onDestroy();}
+ }
+ public static final class Flash extends Base {
+  private final FlashTraceService helper=new FlashTraceService();
+  @Override public IBinder onBind(Intent i){return helper;}
+  @Override public void onDestroy(){helper.close();super.onDestroy();}
  }
  public static final class Camera extends Base {
   private CameraContinuityService helper;

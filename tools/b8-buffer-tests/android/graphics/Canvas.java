@@ -1,1 +1,1 @@
-package android.graphics;public class Canvas{public void drawColor(int c){}}
+package android.graphics;public class Canvas{public static int lastColor;public static PorterDuff.Mode lastMode;public void drawColor(int c){lastColor=c;}public void drawColor(int c,PorterDuff.Mode mode){lastColor=c;lastMode=mode;}}

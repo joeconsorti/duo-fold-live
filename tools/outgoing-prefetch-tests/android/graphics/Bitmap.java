@@ -1,0 +1,1 @@
+package android.graphics;public class Bitmap {public int width,height;public int getWidth(){return width;}public int getHeight(){return height;}public boolean recycled;public boolean isRecycled(){return recycled;}public void recycle(){if(recycled)throw new AssertionError("double recycle");recycled=true;}}

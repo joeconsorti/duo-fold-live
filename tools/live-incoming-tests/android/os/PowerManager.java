@@ -1,0 +1,1 @@
+package android.os;public class PowerManager{public int thermal;public boolean interactive=true;public int getCurrentThermalStatus(){return thermal;}public boolean isInteractive(){return interactive;}}

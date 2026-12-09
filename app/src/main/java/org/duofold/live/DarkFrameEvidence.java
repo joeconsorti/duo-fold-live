@@ -1,7 +1,11 @@
 package org.duofold.live;
 import java.util.*;
 /** Image-only heuristic. Black app content, masks and omitted layers remain valid explanations. */
-final class DarkFrameEvidence {
+public final class DarkFrameEvidence {
+ public static boolean usableHandoffImage(int[] pixels,int width,int height){
+  Sample sample=measure(pixels,width,height);
+  return sample.opaque>=sample.count*.99&&!sample.nearBlack();
+ }
  static final class Sample {
   final int count,opaque,black,leftBlack,rightBlack;final double mean;
   Sample(int n,int o,int b,int l,int r,double m){count=n;opaque=o;black=b;leftBlack=l;rightBlack=r;mean=m;}

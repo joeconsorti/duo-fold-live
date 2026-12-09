@@ -4,9 +4,16 @@ package org.duofold.live.wallpaperlayer;
 public final class HomePhotoPolicy {
     public static long reattachDelay(int failures) {
         if (failures <= 0) {
-            return 100L;
+            return 500L;
         }
-        return 250 << Math.min(failures - 1, 3);
+        return 500L << Math.min(failures - 1, 2);
+    }
+
+    static boolean homeActivity(String pkg,String resolved,String aliasTarget,String topPackage,String topClass) {
+        if (resolved == null || topClass == null || !pkg.equals(topPackage)) return false;
+        String activity = resolved.startsWith(".") ? pkg + resolved : resolved;
+        String target = aliasTarget != null && aliasTarget.startsWith(".") ? pkg + aliasTarget : aliasTarget;
+        return topClass.equals(activity) || topClass.equals(target);
     }
 
     public static boolean accepts(int width, int height, int displayWidth, int displayHeight) {

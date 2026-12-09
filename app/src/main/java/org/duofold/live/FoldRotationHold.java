@@ -17,12 +17,15 @@ final class FoldRotationHold {
  void diagnostics(boolean enabled){diagnostics=enabled;}
  void screenshotRelease(boolean enabled){screenshotRelease=enabled;}
  private volatile float angle,open;
- private volatile long heartbeat,requestedSession;
+ private volatile long heartbeat,requestedSession,sampleAt;
  private long activeSession;
+ private volatile boolean followStartingPrimary;
+ private volatile int legRotation=-1;
+ void followStartingPrimary(boolean value,int orientation){legRotation=orientation;followStartingPrimary=value;}
  private volatile FoldRotationProof pair;
  boolean verifiedFor(long session,String primary,int first,String secondary,int second){
   FoldRotationProof proof=pair;
-  return !closed&&enabled&&fresh&&Float.isFinite(angle)&&angle>1f&&angle<FoldThreshold.sanitize(open)
+  return !closed&&enabled&&fresh&&Float.isFinite(angle)&&(followStartingPrimary||angle>1f&&angle<FoldThreshold.sanitize(open))
     &&requestedSession==session&&proof!=null
     &&proof.matches(session,SystemClock.elapsedRealtime(),primary,first,secondary,second);
  }
@@ -39,13 +42,21 @@ final class FoldRotationHold {
  private RotationRecoveryProcess recovery;
  private final java.util.concurrent.CountDownLatch released=new java.util.concurrent.CountDownLatch(1);
  FoldRotationHold(int user,String apk){this.user=user;this.apk=apk;thread.start();handler=new Handler(thread.getLooper());handler.post(tick);}
- void update(boolean enabled,boolean fresh,float angle,float open,long session){
-  boolean changed=this.enabled!=enabled||this.fresh!=fresh||requestedSession!=session;
+ void update(boolean enabled,boolean fresh,float angle,float open,long session,long sample){
+  boolean wasMoving=this.angle>1f&&this.angle<FoldThreshold.sanitize(this.open);
+  boolean moving=angle>1f&&angle<FoldThreshold.sanitize(open);
+  boolean changed=this.enabled!=enabled||this.fresh!=fresh||requestedSession!=session||wasMoving!=moving;
   this.enabled=enabled;this.fresh=fresh;this.angle=angle;this.open=open;
-  heartbeat=SystemClock.elapsedRealtime();requestedSession=session;
+  heartbeat=SystemClock.elapsedRealtime();sampleAt=sample;requestedSession=session;
   if(changed)handler.post(tick);
  }
  private boolean wanted(long now,long session){
+  if(followStartingPrimary&&session>0&&legRotation>=0){
+   if(closed||!enabled||session!=requestedSession)return false;
+   // An exchange can interrupt wallpaper samples. Continue only an already
+   // acquired hold inside the controller's input and reader lease bounds.
+   return FoldRotationPolicy.departureInputAlive(active&&activeSession==session,fresh,sampleAt,heartbeat,now);
+  }
   return policy.update(now,!closed&&enabled&&session!=0&&session==requestedSession,
     fresh&&now-heartbeat<1000,angle,open);
  }
@@ -57,21 +68,32 @@ final class FoldRotationHold {
   try {
    long now=SystemClock.elapsedRealtime();
    if(now<retryAfter){handler.postDelayed(this,Math.max(32,retryAfter-now));return;}
-   if(backend==null){backend=new Backend(user);recovery=RotationRecoveryProcess.start(apk,user);}
+   if(backend==null)backend=new Backend(user);
    backend.reconcileFixed=screenshotRelease;backend.detailed=diagnostics;
    if(recovery!=null&&!recovery.alive())throw new IOException("Rotation recovery helper exited; releasing hold");
    long session=requestedSession;
    boolean wanted=!restorationPending&&wanted(now,session)&&(!active||activeSession==session);
-   if(!active){boolean hadRecovery=backend.journal.exists();backend.recover();if(hadRecovery&&screenshotRelease&&!backend.journal.exists())status="Rotation settings restored after recovery; orientation response not verified";restorationPending=false;if(wanted){
-    if(recovery==null)recovery=RotationRecoveryProcess.start(apk,user);
+   if(!active){
+    boolean hadRecovery=backend.journal.exists();
+    if((hadRecovery||wanted)&&recovery==null)recovery=RotationRecoveryProcess.start(apk,user);
+    if(hadRecovery){
+     backend.recover();
+     if(screenshotRelease&&!backend.journal.exists())status="Rotation settings restored after recovery; orientation response not verified";
+    }
+    restorationPending=false;
+    if(wanted){
+    // The controller already captured the active physical orientation before
+    // source preparation. A late D0 read here could sample the other panel.
+    int departureAngle=followStartingPrimary?legRotation:-1;
     backend.begin();
+    backend.primaryHoldAngle=departureAngle;
     // Saving the preferences can span a short fold. Discard an unused journal before the first write.
     long afterSave=SystemClock.elapsedRealtime();
     wanted=wanted(afterSave,session)&&fresh&&afterSave-heartbeat<1000;
     if(wanted){
      active=true;activeSession=session;
      Object info=backend.display();if(info==null)throw new IOException("Primary disappeared before rotation hold");
-     heldRotation=backend.heldRotation(String.valueOf(info.getClass().getField("uniqueId").get(info)),info.getClass().getField("rotation").getInt(info));
+     heldRotation=backend.primaryHoldAngle>=0?backend.primaryHoldAngle:backend.heldRotation(String.valueOf(info.getClass().getField("uniqueId").get(info)),info.getClass().getField("rotation").getInt(info));
      backend.hold(heldRotation);mapping="";lastApply=0;
     }else{
      backend.abandonUnapplied();status="Rotation preparation ended before hold";
@@ -82,7 +104,7 @@ final class FoldRotationHold {
     if(info!=null){String current=String.valueOf(info.getClass().getField("uniqueId").get(info));
      // Posture changes can reload a different auto-rotate preference. Reassert only when needed.
      if(!mapping.equals(current)||now-lastApply>=100){
-      if(!mapping.equals(current)){pair=null;heldRotation=backend.heldRotation(current,heldRotation);backend.enforce(current,heldRotation);}
+      if(!mapping.equals(current)){pair=null;heldRotation=backend.primaryHoldAngle>=0?backend.primaryHoldAngle:backend.heldRotation(current,info.getClass().getField("rotation").getInt(info));backend.enforce(current,heldRotation);}
       else {
        if(!(boolean)backend.frozen.invoke(backend.wm,0)||info.getClass().getField("rotation").getInt(info)!=heldRotation)backend.freeze.invoke(backend.wm,0,heldRotation,"Duo temporary fold hold");
        // Samsung can reset fixed-to-user policy without changing panel identity.
@@ -94,15 +116,19 @@ final class FoldRotationHold {
        pair=backend.readFrozenPair(session);
      }
     }
-    Object actual=backend.display();boolean verified=actual!=null&&actual.getClass().getField("rotation").getInt(actual)==heldRotation&&(boolean)backend.frozen.invoke(backend.wm,0);
-    status=(session>0?(pair!=null?"Rotation hold verified on both panels":"Rotation hold waiting for both panels"):
-      verified?"Rotation hold verified":"Rotation hold requested; awaiting readback")+" · "+(heldRotation*90)+" degrees";
+    if(session>0){
+     status=(pair!=null?"Rotation hold verified on both panels":"Rotation hold waiting for both panels")+" · "+(heldRotation*90)+" degrees";
+    }else{
+     Object actual=backend.display();
+     boolean verified=actual!=null&&actual.getClass().getField("rotation").getInt(actual)==heldRotation&&(boolean)backend.frozen.invoke(backend.wm,0);
+     status=(verified?"Rotation hold verified":"Rotation hold requested; awaiting readback")+" · "+(heldRotation*90)+" degrees";
+    }
    } else if(active){pair=null;backend.restore();active=false;restorationPending=false;status="Rotation settings restored on both saved panels; orientation response not verified";}
    if(!active)backend.observeTail();
   } catch(Exception error){pair=null;restorationPending=true;retryAfter=SystemClock.elapsedRealtime()+2000;status="Rotation hold: "+root(error);enabled=false;
    try{boolean hadRecovery=backend!=null&&backend.journal.exists();if(backend!=null)backend.restore();active=false;restorationPending=false;if(hadRecovery&&screenshotRelease&&!backend.journal.exists())status="Rotation settings restored after recovery; orientation response not verified";if(recovery!=null&&!recovery.alive()){recovery.close();recovery=null;}}catch(Exception restore){status="Rotation restoration pending: "+root(restore);}
   } finally {Binder.restoreCallingIdentity(identity);}
-  if(!closed||active||restorationPending)handler.postDelayed(this,32);else {if(backend!=null)backend.close();if(recovery!=null)recovery.close();released.countDown();thread.quitSafely();}
+  if(!closed||active||restorationPending)handler.postDelayed(this,active||restorationPending||diagnostics?32:500);else {if(backend!=null)backend.close();if(recovery!=null)recovery.close();released.countDown();thread.quitSafely();}
  }};
  static void checkRecoveryBackend(int user)throws Exception{try(Backend ignored=new Backend(user)){} }
  static boolean recoverAfterOwnerExit(int user)throws Exception{try(Backend b=new Backend(user)){b.recover();return !b.journal.exists();}}
@@ -150,6 +176,7 @@ final class FoldRotationHold {
   volatile String releaseTrace="";
   private final java.util.ArrayDeque<String> releaseEvents=new java.util.ArrayDeque<>();
   void observeRelease(String phase){
+   if(!detailed)return;
    StringBuilder line=new StringBuilder().append(SystemClock.elapsedRealtime()).append(" ROTATION_RELEASE ").append(phase);
    for(int id:new int[]{0,1})try{
     Object d=info.invoke(dm,id);if(d==null){line.append(" D").append(id).append("=missing");continue;}
@@ -166,6 +193,7 @@ final class FoldRotationHold {
    try{step.run();}finally{observeRelease(name+" elapsedMs="+(SystemClock.elapsedRealtime()-began));}
   }
   void observeTail(){
+   if(!detailed)return;
    long now=SystemClock.elapsedRealtime();if(now>=tailUntil||now<nextTail)return;nextTail=now+250;
    StringBuilder state=new StringBuilder();
    for(int id:new int[]{0,1})try{Object d=info.invoke(dm,id);if(d!=null)state.append(id).append(':').append(d.getClass().getField("uniqueId").get(d)).append(':').append(d.getClass().getField("rotation").getInt(d)).append(':').append(frozen.invoke(wm,id));}catch(Exception ignored){}
@@ -269,13 +297,18 @@ final class FoldRotationHold {
    if(!journal.delete())throw new IOException("Could not clear unused rotation journal");
    unlock();
   }
+  int primaryHoldAngle=-1;
   FoldRotationProof readFrozenPair(long session)throws Exception{
    Object a=display(),b=info.invoke(dm,1);
    if(a==null||b==null)return null;
    String first=String.valueOf(a.getClass().getField("uniqueId").get(a));
    String second=String.valueOf(b.getClass().getField("uniqueId").get(b));
    int r0=a.getClass().getField("rotation").getInt(a),r1=b.getClass().getField("rotation").getInt(b);
-   if(first.equals(second)||heldRotation(first,-1)!=r0||heldRotation(second,-1)!=r1||
+   // A remapped or external display might already be frozen at the same angle.
+   // Proof is valid only for the two physical panels with saved restoration data.
+   int firstSaved=heldRotation(first,-1),secondSaved=heldRotation(second,-1);
+   if(first.equals(second)||firstSaved<0||secondSaved<0||
+      (primaryHoldAngle>=0?primaryHoldAngle:firstSaved)!=r0||(primaryHoldAngle>=0?primaryHoldAngle:secondSaved)!=r1||
       !(boolean)frozen.invoke(wm,0)||!(boolean)frozen.invoke(wm,1)||
       (int)userRotation.invoke(wm,0)!=r0||(int)userRotation.invoke(wm,1)!=r1||
       findPanel(first)!=0||findPanel(second)!=1)return null;
@@ -399,6 +432,17 @@ final class FoldRotationHold {
    // Either saved physical panel can become logical display 1 after a remap.
    int rotation=FoldRotationPanelPolicy.rotation(physical,j.optString("primaryPhysical"),j.optInt("holdRotation",-1),
      saved==null?"":saved.optString("physical"),saved==null?-1:saved.optInt("holdRotation",-1),-1);
+   if(rotation<0 && saved==null && physical.startsWith("local:") && !physical.equals(j.optString("primaryPhysical")) && findPanel(j.getString("primaryPhysical"))==0){
+    // Some postures expose D1 only after the peer wakes. Save its preferences before freezing it.
+    JSONObject peer=new JSONObject();
+    rotation=d.getClass().getField("rotation").getInt(d);
+    peer.put("physical",physical);peer.put("holdRotation",rotation);
+    peer.put("locked",frozen.invoke(wm,1));peer.put("rotation",userRotation.invoke(wm,1));
+    int mode=fixedMode(1);
+    if(findPanel(physical)!=1||findPanel(j.getString("primaryPhysical"))!=0)return;
+    j.put("secondary",peer);j.getJSONObject("fixed").put(physical,mode);save(j);
+   }
+   if(rotation>=0&&primaryHoldAngle>=0)rotation=primaryHoldAngle;
    if(rotation<0)return; // Never touch an unknown display without saved restoration data.
    JSONObject modes=j.getJSONObject("fixed");
    if(!modes.has(physical)){modes.put(physical,fixedMode(1));save(j);}
@@ -439,7 +483,7 @@ final class FoldRotationHold {
    }
    if(consecutive<2)throw new IOException("Rotation release not verified; original settings retained: "+(last==null?"unknown":root(last)),last);
    observeRelease("SETTINGS_VERIFIED elapsedMs="+(SystemClock.elapsedRealtime()-releaseBegan)+"; sensor response unmeasured");
-   tailUntil=SystemClock.elapsedRealtime()+10000;nextTail=0;lastTail="";
+   tailUntil=detailed?SystemClock.elapsedRealtime()+10000:0;nextTail=0;lastTail="";
    if(detailed){probes++;probe.request("AFTER_SETTINGS_RESTORE");}
    if(!journal.delete())throw new IOException("Could not clear rotation recovery journal");
    unlock();

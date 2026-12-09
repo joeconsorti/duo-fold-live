@@ -10,7 +10,7 @@ import java.util.concurrent.Executors
  * Compose at native window bounds over the saved wallpaper once. Never boost alpha. */
 internal object WorkspaceFrames {
  private val worker=Executors.newSingleThreadExecutor()
- private val main=Handler(Looper.getMainLooper())
+ private val main=Handler.createAsync(Looper.getMainLooper())
  private val pacing=HomeCapturePacing()
  private var busy=false
  var status="Workspace window capture: idle";private set

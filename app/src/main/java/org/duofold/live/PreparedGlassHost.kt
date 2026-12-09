@@ -11,13 +11,15 @@ import android.view.ViewGroup
 
 /** Two persistent buffers; standby pixels are never destination-readiness evidence. */
 internal class PreparedGlassHost(context:Context):ViewGroup(context) {
- private val panels= arrayOf(FrostSurface(context),FrostSurface(context))
+ private val panels= Array(2){FrostSurface(context,preparedPrimary=true)}
  private val sizes= arrayOf(Point(),Point())
  private val dm=context.getSystemService(DisplayManager::class.java)
+ private val observedSize=Point()
  private val identities=HashMap<String,Int>()
  private var lastIntensity=RenderQuality.DEFAULT_GLASS
  private var configured=false
  private var selected=-1
+ private var liveV2=false
  private val captureListener:()->Unit={if(configured)selectPrimary()}
  private val displayListener=object:DisplayManager.DisplayListener{
   override fun onDisplayAdded(id:Int){if(configured)selectPrimary()}
@@ -35,16 +37,41 @@ internal class PreparedGlassHost(context:Context):ViewGroup(context) {
  }
  private fun selectPrimary():Boolean {
   val d=dm.getDisplay(0) ?: return false
-  val slot=identities[CoverBridge.identity(d)] ?: return false
-  if(!LiveAngles.fresh() || !LiveAngles.effectAllowed)return false
+  val id=CoverBridge.identity(d)
+  val slot=PanelIdentity.nativeSlot(id).takeIf{it>=0} ?: identities[id]
+  // This window can still have the departing bounds after D0 has remapped.
+  // Select the already-sized child from the physical display; its draw validates
+  // the child's own view, buffer and capture dimensions before posting pixels.
+  CoverBridge.size(d,observedSize)
+  if(slot==null || liveV2 && !LiveV2Outgoing.primaryAllowed(d,observedSize.x,observedSize.y)){
+   if(liveV2 && selected>=0)panels[selected].hidePreparedGlass()
+   return false
+  }
+  if(!LiveAngles.poseAvailable() || !LiveAngles.effectAllowed)return false
   // Identity survives logical display remapping. Cached per-panel geometry avoids
   // accepting the outgoing mode briefly reported alongside the incoming identity.
+  if(liveV2){
+   val mode=d.mode
+   val modeSlot=if(minOf(mode.physicalWidth,mode.physicalHeight).toFloat()/maxOf(mode.physicalWidth,mode.physicalHeight)>.7f)1 else 0
+   if(d.state!=Display.STATE_ON || !PanelIdentity.committedOn(d) || modeSlot!=slot){
+    if(selected>=0)panels[selected].hidePreparedGlass()
+    return false
+   }
+   CoverBridge.size(d,observedSize)
+   rememberSize(slot,observedSize.x,observedSize.y)
+  }
   GlassFrames.primaryChanged(d)
   val angle=LiveAngles.currentAngle()
   val prefs=context.getSharedPreferences("standalone",0)
   select(slot)
   panels[slot].configure(GlassFrames.frame,DuoShadeCurve.progress(angle,slot==1,prefs.getFloat("open_threshold",172f)),lastIntensity,slot==1,d.rotation,angle=angle)
   return true
+ }
+ private fun rememberSize(slot:Int,width:Int,height:Int){
+  if(width<=1 || height<=1 || (sizes[slot].x==width && sizes[slot].y==height))return
+  sizes[slot].set(width,height)
+  requestLayout()
+  RecoveryLog.add("Prepared glass geometry ${if(slot==1) "inner" else "cover"}: ${width}x${height}")
  }
  private fun select(target:Int){
   if(selected==target)return
@@ -60,28 +87,42 @@ internal class PreparedGlassHost(context:Context):ViewGroup(context) {
  }
  fun configure(frame:GlassFrame?,amount:Float,intensity:Float,inner:Boolean,rotation:Int,angle:Float){
   configured=true;lastIntensity=intensity
+  liveV2=FoldingModeSettings.standaloneLiveV2(RuntimeSettings.get(context))
   val target=if(inner)1 else 0
+  val liveMovement=LiveAngles.liveV2InProgress()
   // Query physical mode sizes, not stale bounds inherited by D0 during a remap.
   dm.displays.forEach { d ->
    val mode=d.mode
    val slot=if(minOf(mode.physicalWidth,mode.physicalHeight).toFloat()/maxOf(mode.physicalWidth,mode.physicalHeight)>.7f)1 else 0
    val identity=CoverBridge.identity(d)
-   if(d.state==Display.STATE_ON && identity!="unknown" && !identities.containsKey(identity))identities[identity]=slot
+   if(liveV2 && (d.displayId !in 0..1 || !LiveV2SourcePolicy.localPanel(identity)))return@forEach
+   val nativeSlot=PanelIdentity.nativeSlot(identity)
+   if(nativeSlot>=0){
+    identities[identity]=nativeSlot
+   }else if(d.state==Display.STATE_ON && identity!="unknown" && !identities.containsKey(identity))identities[identity]=slot
    // Ignore transient mode/identity disagreement during a remap.
    if(identities[identity]!=null && identities[identity]!=slot)return@forEach
-   val geometry=LivePanelGeometry.resolve(mode.physicalWidth,mode.physicalHeight,rotation,0,0)
-   if(sizes[slot].x!=geometry[0] || sizes[slot].y!=geometry[1]){
-    sizes[slot].set(geometry[0],geometry[1]);requestLayout()
-    RecoveryLog.add("Prepared glass geometry ${if(slot==1) "inner" else "cover"}: ${geometry[0]}x${geometry[1]}")
+   if(liveV2){
+    CoverBridge.size(d,observedSize)
+    rememberSize(slot,observedSize.x,observedSize.y)
+   }else{
+    val geometry=LivePanelGeometry.resolve(mode.physicalWidth,mode.physicalHeight,rotation,0,0)
+    rememberSize(slot,geometry[0],geometry[1])
    }
   }
   if(!selectPrimary()){
-   select(target)
-   panels[target].configure(frame,amount,intensity,inner,rotation,angle=angle)
+   // Missing physical evidence leaves the native content visible during an early handoff.
+   if(liveV2 && LiveV2Outgoing.earlyHandoff && LiveV2Outgoing.moving)return
+   // Compose geometry can still describe the departing panel. Keep the selected
+   // renderer until a physical ID resolves; its normal capture validation still runs.
+   val panel=if(selected>=0 && liveMovement)selected else target
+   select(panel)
+   val progress=if(panel==target)amount else DuoShadeCurve.progress(angle,panel==1,context.getSharedPreferences("standalone",0).getFloat("open_threshold",172f))
+   panels[panel].configure(frame,progress,intensity,panel==1,rotation,angle=angle)
   }
   val other=1-selected
   val now=SystemClock.elapsedRealtime()
-  if(frame!=null && sizes[other].x>0 && frame.stamp!=warmStamp && now-warmAt>=180 && LiveAngles.fresh() && LiveAngles.effectAllowed){
+  if(!liveV2 && frame!=null && sizes[other].x>0 && frame.stamp!=warmStamp && now-warmAt>=180 && LiveAngles.fresh() && LiveAngles.effectAllowed){
    warmAt=now;warmStamp=frame.stamp
    // Exercise the destination shader with bounded, hidden outgoing content. A switch
    // reconfigures this surface with live validation before revealing new draws.
