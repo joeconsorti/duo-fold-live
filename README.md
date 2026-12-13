@@ -17,6 +17,12 @@ An iPhone Duo-inspired folding animation for the **Samsung Galaxy Z Fold 8**, wi
 
 Open **Duo Fold Live**, turn **Enable animation** off, then use **Settings → Auto-rotate recovery → Repair auto-rotate**. Shizuku must be running and authorized (or root access authorized). The repair releases rotation overrides and enables auto-rotate on both screens. If it says a hold is still releasing, keep animation off and retry. Test rotation on both screens before turning animation back on. If either remains stuck, keep animation off and share the repair result and **Copy status report** in [issue #30](https://github.com/joeconsorti/duo-fold-live/issues/30).
 
+## Prerelease · 3.6.2-alpha.3
+
+[Release notes](docs/3.6.2-alpha.3-reconstructed-CHANGELOG.md) · [Browse prerelease downloads](https://github.com/joeconsorti/duo-fold-live/releases)
+
+This prerelease brings Cloud Test builds 1434–1436 to the public app. The cover stays black until its own content is ready during a fold. Live Screen V2 requests 120 Hz on both panels and holds orientation through settling. This build also updates Keep Awake, wallpaper preparation at unlock and background work.
+
 ## What's new in 3.6.1
 
 Live Screen V2 starts preparing the outgoing image at the first degree of fold or unfold movement. After a partial fold settles, Duo covers the idle panel in black and removes that layer when movement resumes. The regular V2 animation runs without a persistent status notification.
@@ -127,7 +133,7 @@ Available in Live Screen Mode (Legacy). Duo Mode uses its own coordinated panel 
 - **Quick Settings tile:** toggle animation from Samsung’s pull-down panel; wallpaper and animation preferences are retained.
 - **Notification preferences:** manage the running-notification category and optional support notifications independently.
 - **Guided setup and connection recovery:** wallpaper checks, Shizuku authorization, accessibility guidance, and reconnect controls are built in.
-- **Keep Awake support** is enabled and checked in the background. Disable Samsung’s **Lock when folded** setting to keep the cover awake when closing from Home; see troubleshooting.
+- **Keep Awake** is optional. Enable **Keep cover awake on close** under **Settings → Privacy & controls**. Disable Samsung’s **Lock when folded** setting to keep the cover awake when closing from Home; see troubleshooting.
 
 ### Experiments and useful diagnostics
 
