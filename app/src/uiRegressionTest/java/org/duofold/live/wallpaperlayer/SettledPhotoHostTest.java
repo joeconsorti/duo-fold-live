@@ -49,6 +49,27 @@ public class SettledPhotoHostTest {
         @Implementation protected int getType() { return 1; }
     }
 
+    // Robolectric's native Bitmap renderer returns null for this Android
+    // hardware API. Model only the handle while retaining native raster draws.
+    @Implements(value=Bitmap.class, callNativeMethodsByDefault=true)
+    public static class BufferBitmap extends org.robolectric.shadows.ShadowNativeBitmap {
+        @Implementation protected android.hardware.HardwareBuffer getHardwareBuffer() {
+            return android.hardware.HardwareBuffer.create(8,8,android.hardware.HardwareBuffer.RGBA_8888,
+                    1,android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+        }
+    }
+
+    @Config(shadows={FoldDisplay.class,BufferBitmap.class})
+    @Test public void sharedPhotoRemainsOpenUntilAllLayersRelease() {
+        PhotoBuffer first=PhotoBuffer.acquire(host.bitmap);
+        PhotoBuffer second=PhotoBuffer.acquire(host.bitmap);
+        assertSame(first.buffer,second.buffer);
+        first.close();
+        assertFalse(second.buffer.isClosed());
+        second.close();
+        assertTrue(second.buffer.isClosed());
+    }
+
     private LayerHost host;
     private KeyguardManager keyguard;
     private int peer;
@@ -150,6 +171,7 @@ public class SettledPhotoHostTest {
         assertPhoto(1, Color.MAGENTA);
     }
 
+    @Config(shadows={FoldDisplay.class,BufferBitmap.class})
     @Test public void lateHomeAndWakeCallbacksCannotRecreateTheParkedPeer() throws Exception {
         HomePhotoLayer home = new HomePhotoLayer(host.context, null, host.main, ignored -> {},
                 host.bitmap, id -> null);
@@ -186,6 +208,7 @@ public class SettledPhotoHostTest {
         return new HomePhotoLayer.Entry(target, anchor);
     }
 
+    @Config(shadows={FoldDisplay.class,BufferBitmap.class})
     @Test public void nativePeerAttachedWhileParkedGetsFreshGeometryOnRelease() throws Exception {
         Class<?> organizer = Class.forName("org.duofold.live.wallpaperlayer.NativePhotoLayer");
         java.util.function.Consumer<String> note = ignored -> {};
