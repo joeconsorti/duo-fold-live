@@ -53,9 +53,9 @@ final class LiveB8Scene {
  String openingPhysical(){return guardedPhysical;}
  boolean openingRouteVerified(){return !guardedPhysical.isEmpty()&&mapping;}
  static LiveB8Scene prepare(File f,LiveB8Power p,String source,boolean opening){
-  if(opening){openingAttempts++;if(!LiveB8Power.physicalFor(2).equals(source)||LiveB8Power.panel!=2)return null;}
+  if(opening){openingAttempts++;if(!LiveB8Power.physicalFor(LiveB8Power.panel).equals(source))return null;}
   LiveB8Scene scene=prepare(f,p,source);
-  if(scene!=null&&opening)scene.guardedPhysical=LiveB8Power.physicalFor(1);
+  if(scene!=null&&opening)scene.guardedPhysical=LiveB8Power.physicalFor(3-LiveB8Power.panel);
   return scene;
  }
  static boolean mapping=true,removal=true;static int starts,refreshes,closes;static LiveB8Scene last;

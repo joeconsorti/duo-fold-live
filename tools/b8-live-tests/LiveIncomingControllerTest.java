@@ -80,6 +80,45 @@ public final class LiveIncomingControllerTest {
    }
   }
  }
+ private static void closingWakeOrdering()throws Exception{
+  liveOutgoing=true;
+  for(int kind=0;kind<3;kind++){
+   for(boolean enumerated:new boolean[]{true,false}){
+    LiveB8Controller c=begin(1,kind);
+    LiveB8Scene.preparationAllowed=enumerated;
+    LiveB8Scene.mapping=false;
+    run(c,155,125);
+    check(LiveB8Power.requests==(enumerated?0:1),"only request source posture for missing D1");
+    LiveB8Scene.preparationAllowed=true;
+    run(c,151,125);
+    check(LiveB8Power.powerOns==0&&LiveB8Power.panel==1,"no wake or promotion before cover guard commit");
+    check(LiveB8Power.physicalFor(2).equals(LiveB8Scene.last.openingPhysical()),"cover is guarded, never outgoing inner");
+    LiveB8Scene.mapping=true;
+    step(c,150);
+    check(LiveB8Power.powerOns>0,"guard commit permits cover wake");
+    stop(c);
+   }
+   LiveB8Controller flick=begin(1,kind);
+   ready=sourceCommitted=incomingCommitted=false;
+   run(flick,158,75);
+   LiveB8Scene guard=LiveB8Scene.last;
+   LiveB8Power.base=0;
+   run(flick,0,2150);
+   check(!guard.closed&&flick.ownsRoute(),"fast close retains black with no native cover window, kind="+kind);
+   check(LiveB8Power.physicalFor(2).equals(flick.primaryCheckPhysical()),"native verification targets cover");
+   ready=true;
+   run(flick,0,450);
+   check(guard.closed&&!flick.ownsRoute(),"native readiness releases the fast-close guard");
+   stop(flick);
+   LiveB8Controller reverse=begin(1,kind);
+   incomingCommitted=false;
+   run(reverse,160,100);
+   LiveB8Scene held=LiveB8Scene.last;
+   run(reverse,180,600);
+   check(held.closed&&!reverse.ownsRoute()&&LiveB8Power.panel==1,"return to inner cannot wait on cover");
+   stop(reverse);
+  }
+ }
  private static void openingWakeOrdering()throws Exception{
   for(boolean visibleAtFirst:new boolean[]{true,false}){
    LiveB8Controller c=begin(2,0);
@@ -528,7 +567,9 @@ public final class LiveIncomingControllerTest {
    run(c,0,225);
    check(c.ownsRoute()&&LiveB8Power.releases==releases,"no early cancellation");
    if(exit==0){
+    int refreshes=LiveB8Scene.refreshes;
     run(c,0,750);check(LiveB8Power.releases==releases,"fixed hold still owned at 975ms");
+    check(LiveB8Scene.refreshes>refreshes,"guarded scene lease survives cover release delay");
     step(c,0);check(LiveB8Power.releases>releases,"fixed one second deadline despite repeated zeros");
    }else if(exit==1){
     cancel(c);run(c,0,500);check(!c.ownsRoute(),"Android cancellation exits early");
@@ -612,6 +653,7 @@ public final class LiveIncomingControllerTest {
   LiveB8ControllerTest.root=quietRoot;
   confirmedEndpointDeparture();
   openingWakeOrdering();
+  closingWakeOrdering();
   fold8Motion(true);
   fold8Motion(false);
   check(LiveB8Evidence.writes==0 && LiveB8Task.densityReports==0,"no optional journal entries or density lookups");

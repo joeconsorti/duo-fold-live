@@ -150,7 +150,7 @@ internal object B8Presentation {
  }
  fun ownsRendering()=session!=0L // Suppress stale legacy content from source preparation onward.
  @JvmStatic fun acknowledgement():Bundle=Bundle().also{acknowledgement.writeTo(it);it.putBoolean("rotationDiagnostic",FoldImageDiagnostic.observing())}
- @JvmStatic fun report()=status+"\nSession effect resolution: $sessionResolution% per dimension\nSession standard Windowed Glass: $animationEnabled; normal shader and saved controls; backend=${if(direct&&liveOutgoing) "independent moving layers with a black guard on opens" else if(direct) "independent moving layers" else "legacy logical windows"}; ${if(liveOutgoing) "Live Screen V2 with a native incoming app and panel-specific live glass" else if(liveIncoming) "Screenshot Duo V2: frozen outgoing + transparent incoming live glass" else "moving captures enabled on direct path"}\n"+B8OutgoingPrefetch.report()+"\nIncoming capture: "+incomingDecision+"\n"+(bars?.report()?:barsReport)+"\n"+(incomingStream?.report()?:incomingStreamReport)+"\n"+HomeFrames.status+"\n"+WorkspaceFrames.status+"\n"+retained+"\n"+CompositionDiagnostic.report()+"\n"+WallpaperVisibilityProbe.report()+"\n"+FoldThermalTrace.report()+"\n"+captureHistory.report()
+ @JvmStatic fun report()=status+"\nSession effect resolution: $sessionResolution% per dimension\nSession standard Windowed Glass: $animationEnabled; normal shader and saved controls; backend=${if(direct&&liveOutgoing) "independent moving layers with a black incoming guard" else if(direct) "independent moving layers" else "legacy logical windows"}; ${if(liveOutgoing) "Live Screen V2 with a native incoming app and panel-specific live glass" else if(liveIncoming) "Screenshot Duo V2: frozen outgoing + transparent incoming live glass" else "moving captures enabled on direct path"}\n"+B8OutgoingPrefetch.report()+"\nIncoming capture: "+incomingDecision+"\n"+(bars?.report()?:barsReport)+"\n"+(incomingStream?.report()?:incomingStreamReport)+"\n"+HomeFrames.status+"\n"+WorkspaceFrames.status+"\n"+retained+"\n"+CompositionDiagnostic.report()+"\n"+WallpaperVisibilityProbe.report()+"\n"+FoldThermalTrace.report()+"\n"+captureHistory.report()
  private val guard=object:Runnable{override fun run(){
   if(session==0L)return
   val host=StandaloneService.instance
@@ -807,7 +807,7 @@ internal object B8Presentation {
   private val prefs=host.getSharedPreferences("standalone",0)
   private val cover=minOf(width,height).toFloat()/maxOf(width,height)<=.7f
   private val openingGuard=row.getParcelable("openingGuard",SurfaceControl::class.java)
-  init { check((openingGuard!=null)==(liveOutgoing&&incomingLive&&!cover)){"Live V2 opening guard mismatch"} }
+  init { check((openingGuard!=null)==(liveOutgoing&&incomingLive)){"Live V2 opening guard mismatch"} }
   private var openingRevealed=false
   val waitingForOpening get()=openingGuard!=null&&!openingRevealed
   private var presentSamples=if(liveOutgoing && FlashCapture.pacingLeg(token)){
@@ -823,17 +823,14 @@ internal object B8Presentation {
     if(liveOutgoing)it.preferredFrameRate=120f
    }
   private fun currentFrame():GlassFrame? {
-   // Before the inner is ready the source object is a readiness marker.
-   // The guarded opening paints black; the returning cover can retain departure pixels.
+   // The source object is a readiness marker only. Neither destination
+   // may sample the other physical panel while its own layout loads.
    if(incomingLive)return incomingStream?.incomingTexture(physical,width,height,rotation,SystemClock.elapsedRealtime(),pauseReturnAt>0)?:original
    if(liveOutgoing&&physical==source){
     incomingStream?.outgoingFrame?.takeIf{ownGeometry(it)&&it.stamp>=(original?.stamp?:Long.MAX_VALUE)}?.let{return it}
    }
    return heldPanels[physical]?:original
   }
-  private var provisionalCommitted=false
-  private fun awaitingNativeImage(frame:GlassFrame)=openingGuard==null&&incomingLive&&liveOutgoing&&frame===original&&
-   (incomingStream?.nativeWindowReady(physical,width,height,rotation)!=true||pauseReturnAt>0&&provisionalCommitted)
   private fun ownGeometry(frame:GlassFrame)=B8SnapshotPolicy.matches(physical,width,height,rotation,frame.physicalId,frame.width,frame.height,frame.rotation)
   private fun liveFrameCurrent(frame:GlassFrame,now:Long)=ownGeometry(frame)&&(pauseReturnAt>0||LiveIncomingStreamPolicy.fresh(frame.stamp,now))
   private fun frameCurrent(frame:GlassFrame,now:Long):Boolean {
@@ -994,8 +991,8 @@ internal object B8Presentation {
       frame.physicalId,frame.width,frame.height,frame.rotation)){
     geometryWait("same-panel image has different geometry");return
    }
-   // original identifies the pending leg; its cover pixels must never be
-   // sampled on the opening inner panel, including while reversing or pausing.
+   // Keep the destination black through remaps, pauses and reversals
+   // until a native-size frame can retire the guard in the same transaction.
    val openingBlack=openingGuard!=null && !openingRevealed && frame===original
    if(openingBlack && committedAt>0 && committedFrame===original && !pipeline.pending() && !pauseAnimating())return
    val animate=!openingBlack && (animationStart(physical).forFrame(raw) || (liveOutgoing && pauseReturnAt>0 && animationEnabled))
@@ -1014,7 +1011,6 @@ internal object B8Presentation {
    val epoch=geometryEpoch;val serial=pipeline.begin(now);val motionRevision=motion.revision()
    fun needsNextFrame()=barRevision!=(bars?.revision()?:0)||frame!==currentFrame()||
     animate&&(B8RenderPolicy.needsAnimation(pose,LiveAngles.currentAngle())||motion.changedSince(motionRevision))||previewAnimating(physical)||pauseAnimating()
-   val coverWithSource=awaitingNativeImage(frame)
    val revealOpening=openingGuard!=null && !openingRevealed && !openingBlack && animate &&
     frame!==original && liveFrameCurrent(frame,now) && incomingStream?.nativeWindowReady(physical,width,height,rotation)==true
    val drawRevision=revision
@@ -1024,16 +1020,6 @@ internal object B8Presentation {
     canvas.scale(producer.width.toFloat()/width,producer.height.toFloat()/height)
     if(incomingLive){
      if(openingBlack)canvas.drawColor(android.graphics.Color.BLACK)
-     else if(coverWithSource){
-      // A provisional departure image spans the readiness gap. Its identity
-      // stays the source's: it cannot acknowledge native destination content.
-      val effect=if(animate)effects() else null
-      if(effect==null)drawScreenshotBackdrop(canvas,frame,width,height,true)
-      else{
-       effect.configureStandardSnapshot(frame,if(pauseToken>0)pose else raw,pose,inner,rotation)
-       check(effect.drawTransferPreview(canvas,frame)){"Retained handoff frame unavailable"}
-      }
-     }
      else if(animate)check(incomingStream?.paintIncoming(physical,width,height,rotation,now,pauseReturnAt>0){texture->
       effects().drawLiveOverlay(canvas,texture,if(pauseReturnAt>0)pose else raw,pose,inner,rotation)
      }==true){"Live incoming glass draw failed"}
@@ -1070,7 +1056,6 @@ internal object B8Presentation {
      // decision from submission; never replace an already-visible animation mid-leg.
      animationStart(physical).committed(raw,animate)
      bars?.committed(physical,barRevision,at)
-     provisionalCommitted=coverWithSource
      committedAt=at;committedPhysical=physical;committedFrame=frame;committedAngle=renderedAngle;animated=animate;frames++;error=""
      maxAngleLag=maxOf(maxAngleLag,kotlin.math.abs(raw-committedAngle))
      if(nativeImageCommitted()){
@@ -1092,7 +1077,7 @@ internal object B8Presentation {
      (panelId==0 && readyPhysical==physical && readyAt>0 &&
       B8SnapshotPolicy.sameOpeningEvidence(drawCheck,primaryCheck,readyCheck,drawRevision,revision,layoutEpoch,incomingStream?.layoutEpoch ?: -1L) &&
       incomingStream?.nativeWindowReady(physical,width,height,rotation)==true))
-    val current=openingCurrent&&!closed&&session==token&&coverWithSource==awaitingNativeImage(frame)&&directMapped&&pipeline.contains(serial)&&epoch==geometryEpoch&&geometryMatches()&&frameCurrent(frame,SystemClock.elapsedRealtime())&&allowed(host)
+    val current=openingCurrent&&!closed&&session==token&&directMapped&&pipeline.contains(serial)&&epoch==geometryEpoch&&geometryMatches()&&frameCurrent(frame,SystemClock.elapsedRealtime())&&allowed(host)
     if(!current&&!closed&&session==token){pipeline.discard(serial);geometryWait("scene eligibility, geometry or image changed before submission");schedule()}
     current
    },{

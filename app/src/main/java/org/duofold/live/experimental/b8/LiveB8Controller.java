@@ -215,7 +215,7 @@ public final class LiveB8Controller {
   }else departure=DepartureRotation.NONE;
  }
  private volatile long sceneSession;
- private boolean openingWakePending,sourcePostureRequested,openingRecovery,openingClientSeen,openingPixelsPresented;
+ private boolean guardTargetsCover,openingWakePending,sourcePostureRequested,openingRecovery,openingClientSeen,openingPixelsPresented;
  private volatile long sceneInputAt;
  private volatile String sceneSourceKey="";
  public String sceneSourceKey(){return sceneSourceKey;}
@@ -540,12 +540,15 @@ public final class LiveB8Controller {
   log("SOURCE_PREPARE task="+sceneTask+" package="+pkg+" home="+sceneHome+" workspace="+Arrays.toString(sceneTasks)+" inputReceivedAt="+sceneInputAt+" inputToPrepareMs="+(SystemClock.elapsedRealtime()-sceneInputAt)+"; receipt timing, not sensor timing; exact capture overlaps secondary wake");
   if(liveOutgoing())log("LIVE_SCREEN_V2 coordinated handoff; source="+sceneSource+"; native destination layout and transparent glass");
   else if(liveIncoming())log("SCREENSHOT_DUO_V2 source="+sceneSource+"; outgoing screenshot; incoming live glass over native app; no retained destination snapshot");
-  openingWakePending=direct&&liveOutgoing()&&current==2;
+  // Freeze the destination at departure. D0 can exchange physical panels
+  // before either the first app frame or an endpoint callback arrives.
+  openingWakePending=direct&&liveOutgoing();
+  guardTargetsCover=openingWakePending&&current==1;
   sourcePostureRequested=false;
   if(openingWakePending){
    scene=LiveB8Scene.prepare(dir,power,sceneSource,true);
-   // Some phones create D1 only in the concurrent cover-primary posture.
-   // Request that topology if necessary, leaving explicit ON and inner
+   // Some phones create D1 only in the concurrent source-primary posture.
+   // Request that topology if necessary, leaving explicit ON and destination
    // promotion untouched until the black physical-layer transaction commits.
    if(scene==null){power.request(current);sourcePostureRequested=true;}
   }else{
@@ -556,7 +559,7 @@ public final class LiveB8Controller {
    prepareBrightness(true);
    log("BRIGHTNESS_READ_STARTED home="+sceneHome+"; overlaps panel wake and source capture; refresh waits for both ON");
   }
-  log(openingWakePending?"OPENING_BLACK_WAIT waiting for inner physical coverage before waking both panels":"PREWARM primary="+current+"; hinge starts session; both ON requested");
+  log(openingWakePending?"OPENING_BLACK_WAIT waiting for destination coverage before waking both panels":"PREWARM primary="+current+"; hinge starts session; both ON requested");
  }
  private void identities()throws Exception{
   Object a=power.info(0),b=power.info(1);String x=LiveB8Power.physical(a),y=LiveB8Power.physical(b);
@@ -943,7 +946,12 @@ public final class LiveB8Controller {
    // V2 owns a different token. The serialized 25 ms watchdog services the
    // deadline even without another hinge reply. Never re-request a state.
    if(coverDelay.active()){
-    if(i.angle<=0&&thermal<3&&coverDelay.hold(power.coverOwner(),now))return;
+    if(i.angle<=0&&thermal<3&&coverDelay.hold(power.coverOwner(),now)){
+     // The one-second cover tail outlasts the scene's 750 ms lease.
+     // Track stack changes without extending the power request.
+     if(guardTargetsCover&&scene!=null)scene.refresh(power);
+     return;
+    }
     log("CLOSE_DELAY END "+(now>=coverDelay.deadline()?"1000ms bound":"early release")+" elapsed="+(now-coverDelay.started())+" canceled="+power.canceled+" angle="+i.angle);
     coverDelay.clear();
     if(thermal>=3){cleanup();return;}
@@ -1014,12 +1022,16 @@ public final class LiveB8Controller {
     SceneAck pixels=sceneAck;
     openingPixelsPresented=pixels.session==sceneSession&&pixels.commitAt>=sceneSession&&pixels.nativePrimary&&
      pixels.animated&&scene.openingPhysical().equals(pixels.physical);
-    if(!openingPixelsPresented&&!openingRecovery&&pauseReturnAt==0&&i.angle>=i.open&&phase!=12){
-     // At full open there is no remaining hinge animation. Retain black over a
-     // slow native layout and reveal the actual app once its new window draws.
-     inner=scene.openingPhysical();cover=sceneSource;expected=inner;
+    boolean reachedDestination=guardTargetsCover?i.angle<=0:i.angle>=i.open;
+    if(!openingPixelsPresented&&!openingRecovery&&pauseReturnAt==0&&reachedDestination&&phase!=12
+        &&!(guardTargetsCover&&nativeReturn)){
+     // A flick may finish before either renderer attaches. Keep black over
+     // the destination while native readiness is verified, even if D1 vanishes.
+     expected=scene.openingPhysical();
+     if(guardTargetsCover){inner=sceneSource;cover=expected;}
+     else{inner=expected;cover=sceneSource;}
      openingRecovery=true;openingWakePending=false;openingClientSeen=sceneAck.session==sceneSession;
-     if(phase!=10)nativeFallback("full unfold before first inner animation frame");
+     if(phase!=10)nativeFallback(guardTargetsCover?"full fold before first cover animation frame":"full unfold before first inner animation frame");
      deadline=holdStarted+LiveB8Policy.TRANSITION_MS; // fixed: subsequent ticks never renew this
      log("OPENING_NATIVE_WAIT capMs="+LiveB8Policy.TRANSITION_MS+"; native readiness required");
      return;
@@ -1087,7 +1099,7 @@ public final class LiveB8Controller {
     if(openingRecovery&&alive)openingClientSeen=true;
     boolean initialJoin=openingRecovery&&!openingClientSeen&&now-holdStarted<1800;
     boolean slowOpeningLost=openingRecovery&&now-holdStarted>=1800&&
-     (!alive||i.angle<i.open||scene==null||!scene.openingRouteVerified());
+     (!alive||(guardTargetsCover?i.angle>0:i.angle<i.open)||scene==null||!scene.openingRouteVerified());
     if(now>=deadline||(!alive&&!initialJoin)||slowOpeningLost){log("CANCEL_COVERAGE_TIMEOUT; native readiness unconfirmed");cleanup();failed=true;return;}
     if(shield!=null&&!shield.isClosed())shield.followPhysicalStacks();
     unmaskPresentation(now,i);
@@ -1142,7 +1154,7 @@ public final class LiveB8Controller {
      }
      if(!sourcePostureRequested)power.request(current);
      power.on();renewed=SystemClock.elapsedRealtime();openingWakePending=false;
-     log("OPENING_BLACK_COMMITTED on inner stack; ON requested; no optical confirmation");
+     log("OPENING_BLACK_COMMITTED on destination stack; ON requested; no optical confirmation");
     }
     if(!power.ready()||direct&&scene==null)return;identities();
     if(!sceneSource.equals(current==1?inner:cover))throw new IllegalStateException("Source changed during preparation");

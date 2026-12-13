@@ -16,9 +16,9 @@ final class LiveB8Scene {
  private final String[] ids=new String[2];
  private final int openingPanel;
  private int openingStack=-1;
- private boolean soleInnerObserved;
+ private boolean soleDestinationObserved;
  synchronized boolean openingRouteVerified(){
-  return openingPanel>=0&&!removing&&mappingReady&&(observationValid||soleInnerObserved);
+  return openingPanel>=0&&!removing&&mappingReady&&(observationValid||soleDestinationObserved);
  }
  String openingPhysical(){return openingPanel<0?"":ids[openingPanel];}
  private final int[] stacks=new int[2],widths=new int[2],heights=new int[2],rotations=new int[2];
@@ -36,7 +36,7 @@ final class LiveB8Scene {
  static LiveB8Scene prepare(File dir,LiveB8Power power,String frozenSource)throws Exception{
   return prepare(dir,power,frozenSource,false);
  }
- static LiveB8Scene prepare(File dir,LiveB8Power power,String frozenSource,boolean blackOpening)throws Exception{
+ static LiveB8Scene prepare(File dir,LiveB8Power power,String frozenSource,boolean guardDestination)throws Exception{
   Object a=power.info(0),b=power.info(1);
   if(a==null||b==null)return null;
   String x=LiveB8Power.physical(a),y=LiveB8Power.physical(b);
@@ -44,13 +44,15 @@ final class LiveB8Scene {
   if(!SceneMapping.initial(x,LiveB8Power.number(a,"layerStack"),y,LiveB8Power.number(b,"layerStack"),
      LiveB8Power.number(a,"logicalWidth"),LiveB8Power.number(a,"logicalHeight"),LiveB8Power.number(a,"rotation"),
      LiveB8Power.number(b,"logicalWidth"),LiveB8Power.number(b,"logicalHeight"),LiveB8Power.number(b,"rotation")))return null;
-  // Some firmware briefly gives both logical displays the cover's shape. Never
-  // use that observation to identify, crop or authorize an opening guard.
-  if(blackOpening&&(!frozenSource.equals(x)||!isCover(a)||isCover(b)))return null;
-  return new LiveB8Scene(dir,a,b,frozenSource,blackOpening?1:-1);
+  // Guard only the non-source physical stack. A transient pair with
+  // identical panel shapes cannot authorize wake in either direction.
+  if(guardDestination&&(!frozenSource.equals(x)||isCover(a)==isCover(b)))return null;
+  return new LiveB8Scene(dir,a,b,frozenSource,guardDestination?1:-1);
  }
  private static boolean isCover(Object info)throws Exception{
-  int w=LiveB8Power.number(info,"logicalWidth"),h=LiveB8Power.number(info,"logicalHeight");
+  return isCover(LiveB8Power.number(info,"logicalWidth"),LiveB8Power.number(info,"logicalHeight"));
+ }
+ private static boolean isCover(int w,int h){
   return Math.min(w,h)/(float)Math.max(w,h)<=.7f;
  }
  // Send a seamless preference on both physical stacks before either
@@ -102,16 +104,17 @@ final class LiveB8Scene {
  synchronized void refresh(LiveB8Power power)throws Exception{
   if(removing||closed)throw new IllegalStateException("Independent scene lease ended");lease=SystemClock.elapsedRealtime();
   Object a=power.info(0),b=power.info(1);
-  soleInnerObserved=false;
+  soleDestinationObserved=false;
   if(a==null||b==null){
    observationValid=false;
-   // At a fast open endpoint Samsung can remove D1 before the app has a
+   // At a fast endpoint Samsung can remove D1 before the app has a
    // native frame. Relocate only the black shield to the positively identified
-   // inner primary. Two-panel buffers still require a complete mapping.
-   if(a!=null&&openingPanel>=0&&ids[openingPanel].equals(LiveB8Power.physical(a))&&!isCover(a)){
+   // destination primary. Two-panel buffers still require a complete mapping.
+   if(a!=null&&openingPanel>=0&&ids[openingPanel].equals(LiveB8Power.physical(a))
+       &&isCover(a)==isCover(widths[openingPanel],heights[openingPanel])){
     int confirmedStack=LiveB8Power.number(a,"layerStack");
-    soleInnerObserved=confirmedStack>=0;
-    if(soleInnerObserved&&openingStack!=confirmedStack){
+    soleDestinationObserved=confirmedStack>=0;
+    if(soleDestinationObserved&&openingStack!=confirmedStack){
      long serial=beginMapping();
      try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()){
       stack(t,guards[openingPanel],confirmedStack);
