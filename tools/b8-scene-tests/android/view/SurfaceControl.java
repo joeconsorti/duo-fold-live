@@ -2,7 +2,7 @@ package android.view;
 import java.util.*;import java.util.concurrent.Executor;import java.util.function.Consumer;
 public class SurfaceControl {
  public static final Object CREATOR=new Object();public static List<SurfaceControl> all=new ArrayList<>();public static List<Runnable> completions=new ArrayList<>();public static int transactions;public static boolean autoComplete;
- public boolean colorLayer,opaque,skipScreenshot;public float[] color;public android.graphics.Rect crop;public String name;public int stack=-1,layer;public float alpha=1;public boolean visible,released;public SurfaceControl parent;
+ public float vote; public boolean colorLayer,opaque,skipScreenshot;public float[] color;public android.graphics.Rect crop;public String name;public int stack=-1,layer;public float alpha=1;public boolean visible,released;public SurfaceControl parent;
  public boolean isValid(){return !released;}public void release(){released=true;}
  public static void finish(){List<Runnable> pending=new ArrayList<>(completions);completions.clear();for(Runnable r:pending)r.run();}
  public static class Builder {
@@ -12,6 +12,9 @@ public class SurfaceControl {
  }
  public static class Transaction implements AutoCloseable {
   List<Runnable> changes=new ArrayList<>(),done=new ArrayList<>();
+  public Transaction setFrameRate(SurfaceControl s,float rate,int compatibility,int strategy){
+   changes.add(()->s.vote=rate);return this;
+  }
   public Transaction setLayerStack(SurfaceControl s,int v){changes.add(()->s.stack=v);return this;}
   public Transaction setSkipScreenshot(SurfaceControl s,boolean v){changes.add(()->s.skipScreenshot=v);return this;}
   public Transaction setLayer(SurfaceControl s,int v){changes.add(()->s.layer=v);return this;}

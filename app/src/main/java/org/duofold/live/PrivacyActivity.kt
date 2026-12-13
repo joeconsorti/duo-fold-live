@@ -81,7 +81,7 @@ class PrivacyActivity : ComponentActivity() {
                             }
                             HorizontalDivider()
                             Text("Keep cover awake on close", style = MaterialTheme.typography.titleLarge)
-                            Text("Uses a brief wake hold and changes Samsung’s fold-lock setting. It can use more battery. Turning it off restores the saved setting when possible.")
+                            Text("Keeps the cover awake during closing. If it still sleeps, turn off “Lock when folded” in Samsung Settings. This can use more battery. Turning it off restores the previous fold setting when possible.")
                             Switch(checked = awake, enabled = access && screen, onCheckedChange = {
                                 awake = it
                                 FoldAwakeDefault.setEnabled(this@PrivacyActivity, it)

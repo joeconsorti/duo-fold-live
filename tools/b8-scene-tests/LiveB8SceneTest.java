@@ -17,6 +17,7 @@ public class LiveB8SceneTest {
   LiveB8Scene scene=LiveB8Scene.prepare(new File("."),power);
   check(scene!=null,"valid pair can prepare without checking either panel's power state");
   SurfaceControl a=SurfaceControl.all.get(0),b=SurfaceControl.all.get(1);
+  for(SurfaceControl layer:SurfaceControl.all)check(layer.vote==120f,"both roots and opaque guards request 120Hz");
   check(!scene.mapped(),"root creation not ready before presentation callback");
   check(!a.visible&&!b.visible,"roots remain hidden until app buffer is submitted");
   SurfaceControl.finish();check(scene.mapped(),"initial mapping completion enables readiness");

@@ -12,11 +12,21 @@ public class FoldWakePolicyTest {
   assertFalse(FoldWakePolicy.validLease(1000,999,1750));
   assertTrue(FoldWakePolicy.validLease(1000,5999,6000));
  }
- @Test public void openEndpointNoiseCannotArmButDeliberateClosingCan(){
-  for(float angle:new float[]{180,179,178,177})assertFalse(FoldWakePolicy.closingMotion(180,angle));
-  assertTrue(FoldWakePolicy.closingMotion(180,176));
-  assertTrue(FoldWakePolicy.closingMotion(100,96));
-  assertFalse(FoldWakePolicy.closingMotion(20,10));
-  assertFalse(FoldWakePolicy.closingMotion(Float.NaN,170));
+ @Test public void firstFilteredDegreeArmsButHeldOrOpeningAngleCannot(){
+  assertTrue(FoldWakePolicy.closingMotion(180,180,179));
+  assertTrue(FoldWakePolicy.closingMotion(100,100,99));
+  assertFalse(FoldWakePolicy.closingMotion(180,180,179.5f));
+  assertFalse(FoldWakePolicy.closingMotion(180,176,176));
+  assertFalse(FoldWakePolicy.closingMotion(180,170,175));
+  assertFalse(FoldWakePolicy.closingMotion(20,20,10));
+  assertFalse(FoldWakePolicy.closingMotion(Float.NaN,180,170));
+ }
+ @Test public void partialPauseAndReversalDoNotUseUpTheFinalClose(){
+  FoldWakeEpisode w=new FoldWakeEpisode();w.observe(3);assertTrue(w.take());
+  assertFalse(w.take());assertFalse(FoldWakePolicy.resumedClose(105,101));
+  assertTrue(FoldWakePolicy.resumedClose(105,100));w.rearm(1);
+  assertTrue(w.take());assertFalse(w.take());
+  w.rearm(-1);assertFalse(w.take());w.observe(0);w.rearm(3);assertFalse(w.take());
+  assertFalse(FoldWakePolicy.resumedClose(5,0));
  }
 }

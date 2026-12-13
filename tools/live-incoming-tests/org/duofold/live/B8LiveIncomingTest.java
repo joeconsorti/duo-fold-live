@@ -33,8 +33,10 @@ public class B8LiveIncomingTest {
   if(rotation==1){int previous=sw;sw=sh;sh=previous;previous=dw;dw=dh;dh=previous;}
   d.physical=source;d.width=sw;d.height=sh;d.rotation=rotation;SystemClock.now+=1000;
   B8LiveIncoming stream=new B8LiveIncoming(host,SystemClock.now,source,50,true,physical->Unit.INSTANCE);
+  host.power.thermal=rotation==1?2:1;host.contentRate=12;
   stream.bindDestination(dest,destinationRaster);
   stream.update(true,0,true);
+  check(stream.report().contains("contentCapFps=120 "),"outgoing requests 120 even with low saved rate and thermal 1 or 2");
   GlassFrame sourceFrame=image(host);pixels.put(sourceFrame,sourceUi);GlassFrames.deliver(sourceFrame);
   check(stream.getOutgoingFrame()==sourceFrame&&stream.getFrame()==null,"live source is published only for the outgoing renderer");
   SystemClock.now+=100;stream.update(true,0,true);
@@ -50,6 +52,7 @@ public class B8LiveIncomingTest {
   check(GlassFrames.calls==calls&&Arrays.equals(paint(stream,host,underlay,pixels),underlay),"destination geometry alone cannot unlock the cover image");
   stream.nativeWindow(dest,dw,dh,rotation,true);
   SystemClock.now+=100;stream.update(true,1,false);
+  check(stream.report().contains("contentCapFps=120 "),"incoming requests 120 after remap");
   GlassFrame mislabeled=new GlassFrame(source,dw,dh,rotation,SystemClock.now);GlassFrames.deliver(mislabeled);
   check(mislabeled.getBitmap().recycled&&Arrays.equals(paint(stream,host,underlay,pixels),underlay),"source image scaled to destination dimensions is rejected");
   SystemClock.now+=150;stream.update(true,1,false);

@@ -134,9 +134,10 @@ internal class B8LiveIncoming(
    else !liveOutgoing || readyLayout?.matches(physical,size.x,size.y,rotation) == true
   if (!allowed || !PanelIdentityPolicy.known(physical)) { stopRequests(); return }
 
-  val selected = RenderQuality.fps(prefs.getInt("content_fps",120))
-  fps = if (liveOutgoing) minOf(selected,when(thermal){0->120;1->60;else->30})
-   else LiveIncomingStreamPolicy.fps(selected,thermal)
+  // Both physical roles use the same V2 budget. Keep a single capture
+  // in flight and let adaptive resolution shed work, never halve the vote.
+  fps = if (liveOutgoing) 120
+   else LiveIncomingStreamPolicy.fps(RenderQuality.fps(prefs.getInt("content_fps",120)),thermal)
   var layout = captureLayout
   if (revision != captureRevision || layout == null || !layout.matches(physical,size.x,size.y,rotation)) {
    wantedTicket = 0L

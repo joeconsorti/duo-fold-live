@@ -196,7 +196,7 @@ public final class LiveIncomingControllerTest {
     LiveB8Power.rotation=3;
     ready=true;run(c,arrival,200);
     check(c.ownsRoute()&&c.rotationSession()==original,"stale endpoint orientation does not release rotation");
-    LiveB8Power.rotation=1;run(c,arrival,600);
+    LiveB8Power.rotation=1;run(c,arrival,destination==2?1350:600);
     check(!c.ownsRoute()&&c.rotationSession()==0,"verified native endpoint restores rotation after the full handoff");
     stop(c);
    }
@@ -264,7 +264,7 @@ public final class LiveIncomingControllerTest {
    }else{
     c.pause(true,origin);
    }
-   run(c,pose,900);
+   run(c,pose,endpoint&&origin==1?1600:900);
    check(LiveB8Scene.closes>closes&&!visible.closed,"renderer removal submitted but not complete");
    check(c.rotationSession()==token&&c.heldSceneRotation()==rotation,
        "retain physical orientation until compositor removal acknowledgement; endpoint="+endpoint);
@@ -518,6 +518,32 @@ public final class LiveIncomingControllerTest {
   }
  }
 
+ private static void closingContinuity() throws Exception {
+  liveOutgoing=true;
+  for(int kind=0;kind<3;kind++)for(int exit=0;exit<5;exit++){
+   LiveB8Controller c=begin(1,kind);run(c,140,650);
+   int requests=LiveB8Power.requests,releases=LiveB8Power.releases,powerOns=LiveB8Power.powerOns;
+   LiveB8Power.base=0;step(c,0);
+   check(c.report().contains("CLOSE_DELAY ARM"),"full close retains the owned cover at native CLOSED "+kind);
+   run(c,0,225);
+   check(c.ownsRoute()&&LiveB8Power.releases==releases,"no early cancellation");
+   if(exit==0){
+    run(c,0,750);check(LiveB8Power.releases==releases,"fixed hold still owned at 975ms");
+    step(c,0);check(LiveB8Power.releases>releases,"fixed one second deadline despite repeated zeros");
+   }else if(exit==1){
+    cancel(c);run(c,0,500);check(!c.ownsRoute(),"Android cancellation exits early");
+   }else if(exit==2){
+    step(c,15);check(!c.report().contains("ABORT")&&LiveB8Power.releases==releases,"reverse retains request without late timer");
+   }else if(exit==3){
+    android.view.IWindowManager.locked=true;step(c,0);
+    check(!c.ownsRoute(),"manual lock aborts the tail");
+   }else{
+    SystemClock.now+=800;tick.invoke(c);
+    check(LiveB8Power.releases>releases,"watchdog releases without further sensor input");
+   }
+   check(requests==LiveB8Power.requests&&powerOns==LiveB8Power.powerOns,"never reassert or pulse power");stop(c);
+  }
+ }
  private static void testRotationDeadline() throws Exception {
   liveOutgoing=true;
   for(boolean timeout:new boolean[]{false,true})for(int origin:new int[]{1,2}){
@@ -594,6 +620,7 @@ public final class LiveIncomingControllerTest {
   org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
   fold8Motion(true);
   rotationOwnership();
+  closingContinuity();
   testRotationDeadline();
   testIdleGap();
   rendererRemovalKeepsRotation();
@@ -635,7 +662,7 @@ public final class LiveIncomingControllerTest {
    check(c.primaryRequested()&&LiveB8Power.releases==releases,"direct promotion never releases to native-only in the middle");
    check(c.sceneSession()==token&&!LiveB8Scene.last.closed,"outgoing screenshot remains through moving gesture");
    if(kind==0)check(LiveB8Task.moves==0&&LiveB8Task.focuses==0&&LiveB8Task.retargets==0,"native app placement is not moved or focused");
-   LiveB8Power.base=target==1?3:0;run(c,target==1?175:0,900);
+   LiveB8Power.base=target==1?3:0;run(c,target==1?175:0,refreshBoth&&target==2?1600:900);
    check(!c.ownsRoute()&&LiveB8Scene.last.closed,"endpoint cleans up outgoing coverage for apps/Home/workspace");
    check(!c.report().contains("ABORT"),"normal V2 handoff has no controller abort");stop(c);
   }
@@ -692,7 +719,7 @@ public final class LiveIncomingControllerTest {
   }
   LiveB8Controller bounded=begin(1,0);run(bounded,120,700);LiveB8Power.base=3;
   run(bounded,0,2600);
-  check(bounded.report().contains("600ms bound")&&!bounded.ownsRoute(),"missing CLOSED is bounded, never an indefinite power hold");stop(bounded);
+  check(bounded.report().contains("1000ms bound")&&!bounded.ownsRoute(),"missing CLOSED is bounded, never an indefinite power hold");stop(bounded);
   LiveB8Controller reversed=begin(1,0);run(reversed,120,700);LiveB8Power.base=3;run(reversed,0,100);step(reversed,5);
   check(reversed.report().contains("V2_CLOSE_WAIT_REVERSED")&&LiveB8Power.current==5,"reopening during wait preserves existing cover route");stop(reversed);
   // Every exit still releases without a destination snapshot gate.

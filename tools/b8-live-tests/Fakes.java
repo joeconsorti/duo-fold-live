@@ -14,8 +14,9 @@ final class LiveB8Power {
  static int number(Object o,String f){Info i=(Info)o;return f.equals("layerStack")?(i.slot==0?primaryStack:peerStack):f.equals("logicalWidth")?i.w:f.equals("logicalHeight")?i.h:f.equals("rotation")?(i.slot==1&&secondaryRotation>=0?secondaryRotation:rotation):f.equals("state")?reportedState:reportedCommittedState;}
  static int baseState(){return base;}
  static int primary(Object info){return physical(info).equals(physicalFor(1))?1:2;}
- int primary(){return panel;}void on(){powerOns++;}void park(){}void request(int p){panel=p;current=p==1?4:5;requests++;}int state(boolean b){return b?base:current;}boolean ready(){return allowReady;}
- void nativeRelease(){releases++;current=base;if(!deferRemap)panel=base==3?1:2;}
+ Object coverRequest; Object coverOwner(){return canceled?null:coverRequest;}
+ int primary(){return panel;}void on(){powerOns++;}void park(){}void request(int p){coverRequest=p==2?new Object():null;panel=p;current=p==1?4:5;requests++;}int state(boolean b){return b?base:current;}boolean ready(){return allowReady;}
+ void nativeRelease(){coverRequest=null;releases++;current=base;if(!deferRemap)panel=base==3?1:2;}
  boolean releaseEndpointOverride(int base,int observed,java.util.function.BooleanSupplier eligible){if(!eligible.getAsBoolean()||(observed!=4&&observed!=5))return false;endpointReleases++;current=base;return true;}
  boolean close(){if(onClose!=null)onClose.run();if(cleanupFailures>0){cleanupFailures--;return false;}nativeRelease();return true;}
 }

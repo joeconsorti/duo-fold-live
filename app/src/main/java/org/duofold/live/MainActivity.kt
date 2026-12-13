@@ -377,8 +377,12 @@ class MainActivity:ComponentActivity(){
     PercentageSlider("antialias_strength", "Anti-aliasing strength", .35f, .2f..0.5f)
    }
 
+   if(FoldingModeSettings.coordinatedLive(RuntimeSettings.get(this@MainActivity))){
+    InfoLabel("Live Screen V2 · 120 Hz","Both panels request 120 Hz while animating. Actual refresh depends on the device.")
+   }else{
    InfoLabel("Live app image capture limit","Limits how often Duo samples live app content. Actual glass-layer presentation and display refresh are measured separately in Diagnostics.")
    for(rate in listOf(12,60,120))TextButton(onClick={contentFps=rate;prefs.edit().putInt("content_fps",rate).apply();restart()}){Text((if(contentFps==rate)"✓ " else "")+when(rate){12->"12 images/s";120->"120 images/s";else->"60 images/s"})}
+   }
   }
  }
 

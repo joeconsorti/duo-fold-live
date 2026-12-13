@@ -51,7 +51,7 @@ internal object GlassFrames {
   val snapshots=FoldingModeSettings.screenshot(prefs)
   if(snapshots!=snapshotOnly){snapshotOnly=snapshots;epoch.invalidate();frame=null;main.removeCallbacks(tick);resetMeasurement();if(!snapshots&&clients>0)main.post(tick)}
   if(snapshotOnly)status="Duo Mode: continuous capture OFF; exact app snapshots only"
- screenshotMode=FoldingModeSettings.usesFrameWindows(RuntimeSettings.get(context));targetFps=RenderQuality.fps(context.getSharedPreferences("standalone",0).getInt("content_fps",120))}
+ screenshotMode=FoldingModeSettings.usesFrameWindows(RuntimeSettings.get(context));targetFps=if(FoldingModeSettings.coordinatedLive(RuntimeSettings.get(context)))120 else RenderQuality.fps(prefs.getInt("content_fps",120))}
  internal fun levels(bitmap:Bitmap,gen:Int?=null,stillCurrent:()->Boolean={true}):List<Bitmap>{
   val out=ArrayList<Bitmap>();var level=bitmap
   repeat(7){

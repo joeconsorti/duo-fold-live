@@ -103,8 +103,14 @@ final class HomePhotoLayer {
   noteWakeSnapshot("lock bridge waiting: "+reason+"; display="+display);
  }
  void prepareBridge(Target target){
-  if(closed||(secondaryParked&&target.display==1)||!bridgeDisplays.contains(target.display)||bridges.containsKey(target.display)||
-      bridgeAttempts.getOrDefault(target.display,0)>=2||!keyguardLocked())return;
+  if(closed||(secondaryParked&&target.display==1)||!bridgeDisplays.contains(target.display)||!keyguardLocked())return;
+  Entry old=bridges.get(target.display);
+  if(old!=null){
+   if(old.target.equals(target))return;
+   // A new SystemUI window cannot reuse the previous lock anchor.
+   bridges.remove(target.display);old.close();
+  }
+  if(bridgeAttempts.getOrDefault(target.display,0)>=2)return;
   Entry e=null;
   try{
    SurfaceControl parent=photoParent.apply(target.display);if(parent==null||!parent.isValid()){if(prepareBeforeUnlock)noteWakeSnapshot("preparation waiting: native photo parent unavailable; display="+target.display);return;}
@@ -122,7 +128,9 @@ final class HomePhotoLayer {
   if(outcome==AttachmentRequest.Result.IGNORED)return;
   if(closed||epoch!=bridgeEpoch||bridges.get(e.target.display)!=e){e.close();return;}
   if(outcome!=AttachmentRequest.Result.SUCCESS){retryBridge(e.target.display,"attachment "+outcome);return;}
-  e.bridgeReady=true;note.accept("Wake photo bridge prepared hidden below SystemUI; display="+e.target.display+" window="+e.target.window);pollBridge();
+  e.bridgeReady=true;note.accept("Wake photo bridge prepared hidden below SystemUI; display="+e.target.display+" window="+e.target.window);
+  // Do not wait for a pending 32 ms poll to show the pre-unlock photo.
+  main.removeCallbacks(bridgeTick);bridgeTickQueued=false;pollBridge();
  }
  void endBridgeHold(long epoch){
   if(closed||epoch!=bridgeEpoch)return;
@@ -224,7 +232,33 @@ final class HomePhotoLayer {
  void windowChanged(){
   windowRevision++;
   if(closed||reattachQueued)return;reattachQueued=true;
-  main.postDelayed(()->{reattachQueued=false;if(!closed)requestRefresh();},48);
+  // The launcher can swap its surface in the first unlock frame. During
+  // this short window use the alpha.5 immediate callback, not the idle debounce.
+  boolean waking=preparingWake();
+  main.postDelayed(()->{
+   reattachQueued=false;if(closed)return;
+   if(waking)refreshAttachments();
+   requestRefresh();
+  },waking?0:48);
+ }
+ boolean preparingWake(){
+  return prepareBeforeUnlock&&SystemClock.elapsedRealtime()<wakePreparationUntil;
+ }
+ // A request sent under keyguard can outlive unlock by five seconds.
+ // Discard only unfinished work. Keep any committed Home surface visible.
+ void discardLockedRequests(){
+  if(!prepareBeforeUnlock||keyguardLocked())return;
+  for(Entry e:entries.values())if(e.requestedLocked&&e.rebind!=null){
+   e.rebind.cancel();e.rebind=null;e.nextRebind=0;
+  }
+  for(Entry e:new ArrayList<>(pending.values()))if(e.requestedLocked){
+   pending.remove(e.target.display);attempts.remove(e.target.window);e.close();
+  }
+ }
+ void refreshAttachments(){
+  discardLockedRequests();
+  for(Entry e:new ArrayList<>(entries.values()))reattach(e);
+  pollBridge();
  }
  void heartbeat(){
   long now=SystemClock.elapsedRealtime();
@@ -241,29 +275,36 @@ final class HomePhotoLayer {
   if(Intent.ACTION_SCREEN_OFF.equals(action)){
    Set<Integer> previousEligible=new HashSet<>(bridgeDisplays);
    previousEligible.addAll(activeHomeWindows.keySet());
-   recoverLockedHome=false;activeHomeWindows.clear();
+   // A transient empty window list can precede SCREEN_OFF. Re-check
+   // the actual foreground task and the full-size launcher on this wake.
+   recoverLockedHome=prepareBeforeUnlock;activeHomeWindows.clear();
    for(Entry e:pending.values())e.close();pending.clear();
    resetBridges();long now=SystemClock.elapsedRealtime();
    bridgeDisplays.addAll(WakeEligibilityPolicy.sleeping(homeSeen,previousEligible,now));
    note.accept("Wake photo sleep eligibility; epoch="+bridgeEpoch+"; displays="+bridgeDisplays+"; recentHome="+homeSeen);
    // Prepare while dark too: waiting for SCREEN_ON can expose Samsung's first frame.
   }
+  if(!Intent.ACTION_SCREEN_OFF.equals(action))discardLockedRequests();
+  if(Intent.ACTION_SCREEN_ON.equals(action)&&prepareBeforeUnlock&&keyguardLocked())recoverLockedHome=true;
   if(Intent.ACTION_USER_PRESENT.equals(action)){if(unlockedAt<0)unlockedAt=SystemClock.elapsedRealtime();bridgePolicy.unlocked(SystemClock.elapsedRealtime());}
   refreshWakeWindow();
  }
  void refreshWakeWindow(){
   long generation=++wakeGeneration;wakePreparationUntil=SystemClock.elapsedRealtime()+2000;
   pollBridge();requestRefresh();
-  for(int delay:new int[]{64,180,500,1000,1800})main.postDelayed(()->{
+  // 3.5.5-alpha.5 retried existing attachments at 0/32/100/250/500 ms.
+  // Retain the later fallback checks for slow native Home restoration.
+  for(int delay:new int[]{0,32,100,250,500,1000,1800})main.postDelayed(()->{
    if(closed||generation!=wakeGeneration)return;
-   if(bridgeDisplays.isEmpty()&&!activeHomeWindows.isEmpty())return;
+   if(delay>500&&bridgeDisplays.isEmpty()&&!activeHomeWindows.isEmpty())return;
+   if(prepareBeforeUnlock)refreshAttachments();
    requestRefresh();
   },delay);
  }
  void reattach(Entry e){
   if(closed||e.released||!canAttachHome(e.target)||boundForWindowState(e)||e.rebind!=null||
       SystemClock.elapsedRealtime()<e.nextRebind)return;
-  e.nextRebind=SystemClock.elapsedRealtime()+HomePhotoPolicy.reattachDelay(0);
+  e.nextRebind=SystemClock.elapsedRealtime()+(preparingWake()?32:HomePhotoPolicy.reattachDelay(0));
   e.requestedLocked=keyguardLocked();
   AttachmentRequest request=new AttachmentRequest(SystemClock.elapsedRealtime());e.rebind=request;
   main.postDelayed(()->rebound(e,request,request.timeout(SystemClock.elapsedRealtime()),-1),5000);
@@ -272,13 +313,13 @@ final class HomePhotoLayer {
  }
  void deferReattach(Entry e) {
         e.rebindFailures = Math.min(4, e.rebindFailures + 1);
-        e.nextRebind = SystemClock.elapsedRealtime() + HomePhotoPolicy.reattachDelay(e.rebindFailures);
+        e.nextRebind = SystemClock.elapsedRealtime() + (preparingWake()?32L << (e.rebindFailures-1):HomePhotoPolicy.reattachDelay(e.rebindFailures));
     }
  void rebound(Entry e,AttachmentRequest request,AttachmentRequest.Result outcome,int result){
   if(outcome==AttachmentRequest.Result.IGNORED||e.rebind!=request)return;
   e.rebind=null;if(closed||e.released||entries.get(e.target.display)!=e||!canAttachHome(e.target))return;
   if(outcome!=AttachmentRequest.Result.SUCCESS){deferReattach(e);status="Wake photo Home reattachment "+outcome+" ("+result+")";note.accept(status);return;}
-  e.rebindFailures=0;e.nextRebind=0;bound(e);refreshGeometry();if(prepareBeforeUnlock)commitHome(e);else homeReady(e);status="Home photo attachment acknowledged; display="+e.target.display+" window="+e.target.window+"; compositor visibility requires trace";note.accept(status);
+  e.rebindFailures=0;e.nextRebind=0;retryAt.remove(e.target.display);attempts.remove(e.target.window);bound(e);refreshGeometry();if(prepareBeforeUnlock)commitHome(e);else homeReady(e);status="Home photo attachment acknowledged; display="+e.target.display+" window="+e.target.window+"; compositor visibility requires trace";note.accept(status);
  }
  // Read the frontmost visible task on each display. Samsung Recents and Home
  // share a package; only the resolved Home activity (including its alias) qualifies.
@@ -434,14 +475,14 @@ final class HomePhotoLayer {
    main.postDelayed(()->complete(next,next.request.timeout(SystemClock.elapsedRealtime()),-1),5000);
    String sent=attachment.request(target.window,anchor,main,result->complete(next,next.request.reply(SystemClock.elapsedRealtime(),result),result));
    note.accept("Home photo direct attachment sent: "+target.pkg+" "+sent+" display="+target.display);
-  }catch(Throwable error){if(e!=null){pending.remove(target.display);e.close();}retryAt.put(target.display,SystemClock.elapsedRealtime()+5000);status="Home photo unavailable; existing wallpaper retained: "+failure(error);note.accept(status);}
+  }catch(Throwable error){if(e!=null){pending.remove(target.display);e.close();}retryAt.put(target.display,SystemClock.elapsedRealtime()+(preparingWake()?64:5000));status="Home photo unavailable; existing wallpaper retained: "+failure(error);note.accept(status);}
  }
  void complete(Entry e,AttachmentRequest.Result outcome,int result){
   if(outcome==AttachmentRequest.Result.IGNORED)return;
   if(closed||pending.get(e.target.display)!=e){e.close();return;}
   pending.remove(e.target.display);
   if(!canAttachHome(e.target)){e.close();return;}
-  if(outcome!=AttachmentRequest.Result.SUCCESS){e.close();retryAt.put(e.target.display,SystemClock.elapsedRealtime()+5000);status="Home photo "+(outcome==AttachmentRequest.Result.TIMED_OUT?"attachment timed out after 5 seconds":"attach rejected ("+result+")")+"; attempt "+attempts.getOrDefault(e.target.window,0)+"/3; existing wallpaper retained";note.accept(status);return;}
+  if(outcome!=AttachmentRequest.Result.SUCCESS){e.close();retryAt.put(e.target.display,SystemClock.elapsedRealtime()+(preparingWake()?64:5000));status="Home photo "+(outcome==AttachmentRequest.Result.TIMED_OUT?"attachment timed out after 5 seconds":"attach rejected ("+result+")")+"; attempt "+attempts.getOrDefault(e.target.window,0)+"/3; existing wallpaper retained";note.accept(status);return;}
   Entry previous=entries.get(e.target.display);
   try(SurfaceControl.Transaction tx=new SurfaceControl.Transaction()){
    tx.setLayer(e.anchor,-1).setVisibility(e.anchor,true);
@@ -449,10 +490,10 @@ final class HomePhotoLayer {
    relative.invoke(tx,e.photo,e.anchor,1);
    tx.setBuffer(e.photo,buffer).setAlpha(e.photo,1f);geometry(tx,e);tx.setVisibility(e.photo,true);
    if(previous!=null)previous.detach(tx);
-   tx.apply();bound(e);entries.put(e.target.display,e);attempts.remove(e.target.window);if(previous!=null)previous.release();
+   tx.apply();bound(e);entries.put(e.target.display,e);retryAt.remove(e.target.display);attempts.remove(e.target.window);if(previous!=null)previous.release();
    status="Home photo attachment acknowledged; persistent photo parent on display "+e.target.display;
    note.accept(status+"; window="+e.target.window);if(prepareBeforeUnlock)commitHome(e);else homeReady(e);
-  }catch(Throwable error){e.close();retryAt.put(e.target.display,SystemClock.elapsedRealtime()+5000);status="Home photo placement failed; existing wallpaper retained: "+failure(error);note.accept(status);}
+  }catch(Throwable error){e.close();retryAt.put(e.target.display,SystemClock.elapsedRealtime()+(preparingWake()?64:5000));status="Home photo placement failed; existing wallpaper retained: "+failure(error);note.accept(status);}
  }
  static String failure(Throwable error){while(error instanceof java.lang.reflect.InvocationTargetException&&error.getCause()!=null)error=error.getCause();return error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage());}
  long geometrySkips,geometryUpdates;

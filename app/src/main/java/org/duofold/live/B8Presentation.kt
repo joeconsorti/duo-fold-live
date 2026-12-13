@@ -788,6 +788,7 @@ internal object B8Presentation {
  // Match Live: highest supported rate at this physical resolution, up to 120Hz.
  // This is a seamless-only vote, not a claim that the panel presents at that rate.
  private fun preferredRefreshRate(display:Display?):Float {
+  if(liveOutgoing)return 120f
   val mode=display?.mode?:return 60f
   return (display.supportedModes.filter{it.physicalWidth==mode.physicalWidth&&it.physicalHeight==mode.physicalHeight}
    .maxOfOrNull{it.refreshRate}?:60f).coerceAtMost(120f)
@@ -816,7 +817,11 @@ internal object B8Presentation {
   }else null
   private val producer=B8BufferLayer(host,root,GlassEffectSettings.bufferDimension(prefs,width,sessionResolution),GlassEffectSettings.bufferDimension(prefs,height,sessionResolution),width,height,opaque=!incomingLive,
    maxBuffers=if(liveOutgoing||normalDuo&&cover)4 else 3,detailedTimings=!liveOutgoing&&DiagnosticWindow.active(),
-   presentSamples=presentSamples,layerName="DuoB8MovingAppPixels-$physical").also { it.openingGuard=openingGuard }
+   presentSamples=presentSamples,layerName="DuoB8MovingAppPixels-$physical").also {
+    it.openingGuard=openingGuard
+    // Vote before the first buffer, including prewarm without a display mode.
+    if(liveOutgoing)it.preferredFrameRate=120f
+   }
   private fun currentFrame():GlassFrame? {
    // Before the inner is ready the source object is a readiness marker.
    // The guarded opening paints black; the returning cover can retain departure pixels.

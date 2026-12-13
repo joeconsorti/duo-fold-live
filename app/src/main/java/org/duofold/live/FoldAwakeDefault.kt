@@ -5,7 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 
-/** Explicit opt-in; keep a durable pre-change value and never overwrite a later external choice. */
+/** Cloud Test restores the requested 3.5.1 default once. Keep the saved Samsung value for rollback. */
 internal object FoldAwakeDefault {
  private var pending=false
  private var nextAttempt=0L
@@ -19,12 +19,18 @@ internal object FoldAwakeDefault {
  fun enabled(prefs:android.content.SharedPreferences)=prefs.getBoolean("keep_awake_opt_in",false)&&prefs.getBoolean("auto_keep_cover_awake",false)
  @JvmStatic fun enabled(c:Context)=enabled(prefs(c))
  @JvmStatic fun persist(c:Context){
-  // Earlier builds forced this on. Ask once instead of treating that forced value as consent.
-  if(!prefs(c).contains("keep_awake_opt_in"))prefs(c).edit().putBoolean("keep_awake_opt_in",false).putBoolean("auto_keep_cover_awake",false).commit()
+  val p=prefs(c)
+  if(BuildConfig.DEBUG && c.packageName=="org.duofold.live.cloud2.physical.test" &&
+      !p.getBoolean("cloud_fold_awake_default",false)){
+   // 1434 stored false even before setup. No privileged operation is allowed
+   // until both runtime permissions are accepted. Stop and later opt-outs stick.
+   p.edit().putBoolean("cloud_fold_awake_default",true).putBoolean("keep_awake_opt_in",true)
+    .putBoolean("auto_keep_cover_awake",true).apply()
+  }else if(!p.contains("keep_awake_opt_in"))p.edit().putBoolean("keep_awake_opt_in",false).putBoolean("auto_keep_cover_awake",false).apply()
  }
  @JvmStatic fun setEnabled(c:Context,value:Boolean){
   if(value&&!RuntimeConsent.ready(c))return
-  prefs(c).edit().putBoolean("keep_awake_opt_in",value).putBoolean("auto_keep_cover_awake",value).commit()
+  prefs(c).edit().putBoolean("cloud_fold_awake_default",true).putBoolean("keep_awake_opt_in",value).putBoolean("auto_keep_cover_awake",value).commit()
   reconnect();tick(c.applicationContext)
  }
  @JvmStatic fun reconnect(){epoch++;nextAttempt=0L}
@@ -33,6 +39,7 @@ internal object FoldAwakeDefault {
   val p=prefs(context);val on=enabled(context)&&RuntimeConsent.ready(context)
   val original=p.getString("fold_setting_original",null)
   if(!on&&original==null){report("Keep-awake off; Samsung fold-lock setting is unchanged");return}
+  if(on&&!context.getSystemService(android.os.PowerManager::class.java).isInteractive)return
   if(pending||SystemClock.elapsedRealtime()<nextAttempt)return
   if(!runCatching{PrivilegedAccess.pingBinder()&&PrivilegedAccess.checkSelfPermission()==0}.getOrDefault(false)){
    report(if(on)"Keep-awake waiting for authorization" else "Keep-awake off; restoration pending. Reconnect Shizuku and reopen Privacy & controls, or change Lock when folded in Samsung Settings.")

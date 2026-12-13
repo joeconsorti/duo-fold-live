@@ -389,6 +389,7 @@ public final class LiveB8Controller {
  private final File diagnosticRoot;
  private volatile int phase;private int current,target,closeWaitResumePhase;
  private long closeWaitResumeDeadline;
+ private final org.duofold.live.ClosingReleaseDelay coverDelay=new org.duofold.live.ClosingReleaseDelay();
  private long started,renewed,deadline,stableSince=-1,verified=-1,preparedAt,holdStarted,unreadySince=-1,brightnessWaitSince=-1;
  private String candidate="",expected="",inner="",cover="";
  private boolean closedStartBlocked;
@@ -938,6 +939,38 @@ public final class LiveB8Controller {
     earlySource=false;
     if(LiveB8Policy.endpoint(i.angle,i.open)){cleanup();return;}
    }
+   // 3.5.4-alpha.7 used this fixed, request-scoped hold in CoverHandoff.
+   // V2 owns a different token. The serialized 25 ms watchdog services the
+   // deadline even without another hinge reply. Never re-request a state.
+   if(coverDelay.active()){
+    if(i.angle<=0&&thermal<3&&coverDelay.hold(power.coverOwner(),now))return;
+    log("CLOSE_DELAY END "+(now>=coverDelay.deadline()?"1000ms bound":"early release")+" elapsed="+(now-coverDelay.started())+" canceled="+power.canceled+" angle="+i.angle);
+    coverDelay.clear();
+    if(thermal>=3){cleanup();return;}
+    if(i.angle>0){
+     capturePauseRequested=phase!=2;
+     if(phase==5)deadline=closeWaitResumeDeadline;
+     log("V2_CLOSE_WAIT_REVERSED; existing scene resumes phase="+phase);
+    }else if(!power.canceled){
+     if(power.coverOwner()==null){cleanup();return;}
+     boolean postureMissing=power.state(true)!=0;
+     startTransfer(2,true);
+     // Preserve the prior 600 + 1800 ms total recovery bound on an
+     // inconsistent physical base. The request has already been released.
+     if(postureMissing)deadline=Math.min(deadline,now+1400);
+     return;
+    }
+   }
+   if(liveOutgoing()&&direct&&i.angle<=0&&!nativeReturn&&pauseReturnAt==0&&thermal<3
+       &&((phase==2&&current==2)||(phase==5&&target==2))&&power.coverOwner()!=null
+       &&cover.equals(LiveB8Power.physical(power.info(0)))&&coverDelay.arm(power.coverOwner(),now)){
+    closeWaitResumeDeadline=deadline;
+    boolean coverBrightness=brightness!=null&&brightness.retainCoverTail(cover);
+    if(!coverBrightness)closeBrightness();
+    capturePauseRequested=true;
+    log("V2_CLOSE_NATIVE_WAIT fromPhase="+phase+" CLOSE_DELAY ARM duration=1000ms; existing cover request only, awaiting Android release");
+    return;
+   }
    if(phase==14){
     // Wallpaper <=2 degrees can precede Samsung CLOSED by hundreds of ms.
     // Canceling here used to produce OPENED -> CLOSED and cycle the cover.
@@ -1309,6 +1342,7 @@ public final class LiveB8Controller {
   if(check.finished){endpointCheck=null;departure=DepartureRotation.NONE;}
  }
  private void cleanup(){
+  coverDelay.clear();
   // Keep app coverage through restoration/release calls and pending layer
   // removal. The app's existing lock, disable and lease guards still apply.
   parked=SettledPanels.NONE;settleProofUntil=0;cleaning=true;openingWakePending=false;sourcePostureRequested=false;openingRecovery=false;openingClientSeen=false;openingPixelsPresented=false;pauseSwitchPending=false;

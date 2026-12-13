@@ -16,6 +16,8 @@ final class LiveB8Power {
  private volatile boolean owned;
  private volatile int generation;private int expected=-1,lastRequested=-1;
  volatile boolean canceled;
+ private Object coverRequest;
+ Object coverOwner(){return owned&&!canceled?coverRequest:null;}
  LiveB8Power()throws Exception{
   displays=FrameworkServices.service("display","android.hardware.display.IDisplayManager");
   dc=Class.forName("android.hardware.display.IDisplayManager");
@@ -54,6 +56,7 @@ final class LiveB8Power {
   if(id<0)throw new IllegalStateException("Unsupported "+name);
   Class<?> rc=Class.forName("android.hardware.devicestate.DeviceStateRequest"),cc=Class.forName("android.hardware.devicestate.DeviceStateRequest$Callback");
   Object builder=rc.getMethod("newBuilder",int.class).invoke(null,id),request=builder.getClass().getMethod("build").invoke(builder);
+  coverRequest=primary==2?request:null;
   int gen=++generation;expected=id;lastRequested=id;owned=true;canceled=false;
   Object callback=Proxy.newProxyInstance(cc.getClassLoader(),new Class<?>[]{cc},(p,m,a)->{
    if(m.getName().equals("hashCode"))return System.identityHashCode(p);

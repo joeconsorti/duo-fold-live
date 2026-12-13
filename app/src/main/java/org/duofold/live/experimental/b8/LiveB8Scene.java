@@ -53,6 +53,13 @@ final class LiveB8Scene {
   int w=LiveB8Power.number(info,"logicalWidth"),h=LiveB8Power.number(info,"logicalHeight");
   return Math.min(w,h)/(float)Math.max(w,h)<=.7f;
  }
+ // Send a seamless preference on both physical stacks before either
+ // buffer arrives. A rejected hint must never abort scene creation.
+ private static void prefer120(SurfaceControl.Transaction t,SurfaceControl layer){
+  try{t.setFrameRate(layer,120f,android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+        android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);}
+  catch(RuntimeException ignored){/* A rejected rate vote must not abort scene setup. */}
+ }
  private static void stack(SurfaceControl.Transaction t,SurfaceControl s,int stack)throws Exception{
   SurfaceControl.Transaction.class.getMethod("setLayerStack",SurfaceControl.class,int.class).invoke(t,s,stack);
  }
@@ -67,7 +74,7 @@ final class LiveB8Scene {
     widths[n]=LiveB8Power.number(i,"logicalWidth");heights[n]=LiveB8Power.number(i,"logicalHeight");rotations[n]=LiveB8Power.number(i,"rotation");
     SurfaceControl.Builder b=new SurfaceControl.Builder().setName("DuoB8MovingRoot_"+n);
     SurfaceControl.Builder.class.getMethod("setContainerLayer").invoke(b);roots[n]=b.build();
-    stack(t,roots[n],stacks[n]);t.setLayer(roots[n],2147483646).setVisibility(roots[n],false);
+    prefer120(t,roots[n]);stack(t,roots[n],stacks[n]);t.setLayer(roots[n],2147483646).setVisibility(roots[n],false);
    }
    if(!SceneMapping.complete(ids[0],stacks[0],ids[1],stacks[1],ids[0],ids[1]))throw new IllegalStateException("Ambiguous initial scene mapping");
    int extent=Math.max(Math.max(widths[0],heights[0]),Math.max(widths[1],heights[1]));
@@ -76,6 +83,7 @@ final class LiveB8Scene {
     SurfaceControl.Builder b=new SurfaceControl.Builder().setName("DuoB8OpaqueGuard_"+n);
     if(!opening)b.setParent(roots[n]);
     SurfaceControl.Builder.class.getMethod("setColorLayer").invoke(b);guards[n]=b.build();
+    prefer120(t,guards[n]);
     SurfaceControl.Transaction.class.getMethod("setColor",SurfaceControl.class,float[].class).invoke(t,guards[n],new float[]{0,0,0});
     // The opening shield is independent of the moving root: a cropped/faded
     // render surface or a pending first GPU buffer cannot reveal the native app.

@@ -202,6 +202,38 @@ public class SettledPhotoHostTest {
         assertTrue(home.canAttachHome(activeHome));
     }
 
+    @Config(shadows={FoldDisplay.class,BufferBitmap.class})
+    @Test public void unlockRetiresOnlyUnfinishedLockedWork() throws Exception {
+        HomePhotoLayer home = new HomePhotoLayer(host.context, null, host.main, ignored -> {},
+                host.bitmap, id -> null);
+        host.homePhoto = home;
+        home.querying.set(true);
+        shadowOf(keyguard).setKeyguardLocked(true);
+        home.screenEvent(android.content.Intent.ACTION_SCREEN_OFF);
+        assertTrue(home.recoverLockedHome);
+        assertTrue(home.preparingWake());
+        assertTrue(home.bridgeDisplays.isEmpty());
+        HomePhotoLayer.Entry retained = entry(new HomePhotoLayer.Target(20,0,"launcher",COVER));
+        HomePhotoLayer.Entry flight = entry(new HomePhotoLayer.Target(21,1,"launcher",INNER));
+        retained.requestedLocked = flight.requestedLocked = true;
+        AttachmentRequest stale = new AttachmentRequest(SystemClock.elapsedRealtime());
+        retained.rebind = stale;
+        home.entries.put(0, retained);
+        home.pending.put(1, flight);
+        home.screenEvent(android.content.Intent.ACTION_SCREEN_ON);
+        assertSame(stale, retained.rebind);
+        assertFalse(flight.released);
+        shadowOf(keyguard).setKeyguardLocked(false);
+        home.screenEvent(android.content.Intent.ACTION_USER_PRESENT);
+        assertNull(retained.rebind);
+        assertSame(retained, home.entries.get(0));
+        assertFalse(retained.released);
+        assertTrue(flight.released);
+        assertTrue(home.pending.isEmpty());
+        assertEquals(AttachmentRequest.Result.IGNORED, stale.reply(SystemClock.elapsedRealtime(),0));
+        assertEquals(AttachmentRequest.Result.IGNORED, flight.request.reply(SystemClock.elapsedRealtime(),0));
+    }
+
     private static HomePhotoLayer.Entry entry(HomePhotoLayer.Target target) {
         SurfaceControl anchor = new SurfaceControl.Builder().setName("test anchor")
                 .setBufferSize(1, 1).build();

@@ -11,7 +11,7 @@ for forbidden in ('mirrorDisplay', 'mirrorSurface', 'LiveWindowBridge', 'Screens
 
 with tempfile.TemporaryDirectory(prefix='live-b8-test-') as tmp:
  classes=Path(tmp)/'classes'; reports=Path(tmp)/'reports';classes.mkdir();reports.mkdir()
- files=list((root/'tools/b8-live-tests').rglob('*.java'))+[source/'LiveB8Controller.java',source/'LiveB8TickScheduler.java',source/'LiveB8Policy.java',source/'LiveB8EndpointCheck.java']+[source.parent.parent/(name+'.java') for name in ['HingePausePolicy','V2Settle','B8PauseAnimation','FoldThreshold','ClosedHingeGate','OpenHingeGate','PhysicalHingeGate']]
+ files=list((root/'tools/b8-live-tests').rglob('*.java'))+[source/'LiveB8Controller.java',source/'LiveB8TickScheduler.java',source/'LiveB8Policy.java',source/'LiveB8EndpointCheck.java']+[source.parent.parent/(name+'.java') for name in ['ClosingReleaseDelay','HingePausePolicy','V2Settle','B8PauseAnimation','FoldThreshold','ClosedHingeGate','OpenHingeGate','PhysicalHingeGate']]
  files += [root/'tools/b8-scene-tests'/name for name in ['android/view/SurfaceControl.java','android/graphics/Rect.java','android/annotation/TargetApi.java']]
  files += [source/'SceneMapping.java',source/'LiveB8IdleBlack.java']
  files.append(source.parent.parent/'DiagnosticWindow.java')

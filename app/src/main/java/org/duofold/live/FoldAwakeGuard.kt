@@ -23,7 +23,7 @@ internal class FoldAwakeGuard(private val context:Context){
    if(angle.isFinite() && LiveAngles.fresh()){previous=angle;peak=angle}
   }else{
    val base=LiveAngles.freshPhysicalBase()
-   main.post{sample(angle,base)}
+   sample(angle,base)
   }
  }
  fun start(){LiveAngles.addBase(baseListener);LiveAngles.add(listener)}
@@ -32,13 +32,19 @@ internal class FoldAwakeGuard(private val context:Context){
   val now=SystemClock.uptimeMillis()
   val enabled=RuntimeConsent.ready(context) && FoldAwakeDefault.enabled(prefs) && prefs.getBoolean("enabled",false)
   if(!enabled){release();previous=angle;peak=angle;return}
-  if(blocked && (angle>=172f || angle>lowest+5f)){blocked=false;peak=angle}
+  if(blocked && base>0){
+   if(angle>lowest+5f || angle>=172f && lowest<=2f){
+    physicalEpisode.rearm(base);blocked=false;peak=angle
+   }else if(FoldWakePolicy.resumedClose(lowest,angle)){
+    physicalEpisode.rearm(base);blocked=false
+   }
+  }
   if(!peak.isFinite() || angle>peak)peak=angle
-  if(!blocked && until==0L && previous.isFinite() && FoldWakePolicy.closingMotion(peak,angle) && power.isInteractive && !keyguard.isKeyguardLocked && base>0 && physicalEpisode.take()){
+  if(!blocked && until==0L && FoldWakePolicy.closingMotion(peak,previous,angle) && power.isInteractive && !keyguard.isKeyguardLocked && base>0 && physicalEpisode.take()){
    armed=now;sessionStarted=now;lastRenew=now;lowest=angle;until=now+5000;attempted=false;status="Fold wake hold active"
    try{lock=power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK,"Duo:fold-handoff").apply{setReferenceCounted(false);acquire(5000)}}catch(e:Exception){RecoveryLog.add("Fold wake hold unavailable: ${e.message}")}
    episode++;wakeConnection?.close();wakeConnection=FoldWakeConnection(context)
-   FoldAwakeDefault.tick(context)
+   FoldAwakeDefault.reconnect();FoldAwakeDefault.tick(context)
    RecoveryLog.add("Fold wake hold armed; renews during closing, maximum 30 seconds")
    main.removeCallbacks(tick);main.post(tick)
   }
@@ -47,7 +53,7 @@ internal class FoldAwakeGuard(private val context:Context){
    if(now-lastRenew>=1000){armed=now;lastRenew=now;until=FoldWakePolicy.holdUntil(sessionStarted,now);runCatching{lock?.acquire((until-now).coerceAtLeast(1))};status="Fold wake hold active; renewed during closing"}
   }
   if(until>0 && angle<=2f)until=minOf(until,now+2000)
-  if(until>0 && angle>lowest+5f){release();peak=angle}
+  if(until>0 && angle>lowest+5f){release();physicalEpisode.rearm(base);peak=angle}
   if(until==0L && (angle<=2f || !power.isInteractive))peak=angle
   previous=angle
  }
