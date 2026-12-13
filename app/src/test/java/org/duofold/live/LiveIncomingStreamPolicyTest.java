@@ -27,8 +27,26 @@ public class LiveIncomingStreamPolicyTest {
   long ticket=p.beginNanos(1000 * 1_000_000L);assertTrue(p.completeNanos(ticket, 1005 * 1_000_000L));
   assertEquals(0,p.beginNanos(1065 * 1_000_000L));ticket=p.beginNanos(1067 * 1_000_000L);assertTrue(ticket>0);
   assertTrue(p.completeNanos(ticket, 1070 * 1_000_000L));p.failedNanos(1070 * 1_000_000L);
-  assertEquals(0,p.beginNanos(1169 * 1_000_000L));assertTrue(p.beginNanos(1170 * 1_000_000L)>0);
+  assertEquals(0,p.beginNanos(1131 * 1_000_000L));assertTrue(p.beginNanos(1134 * 1_000_000L)>0);
   assertEquals(30,LiveIncomingStreamPolicy.fps(120,0));assertEquals(15,LiveIncomingStreamPolicy.fps(120,1));assertEquals(12,LiveIncomingStreamPolicy.fps(12,1));
+ }
+ @Test public void isolatedMissRetriesOnNextSlotAndPersistentFailuresBackOff(){
+  for(int fps:new int[]{12,30,60,90,120}){
+   LiveIncomingStreamPolicy p=new LiveIncomingStreamPolicy();p.configure("inner",fps);
+   long now=1_000_000_000L,frame=now/fps;
+   for(int streak=0;streak<6;streak++){
+    long ticket=p.beginNanos(now);
+    assertTrue(p.completeNanos(ticket,now+2_000_000L));
+    p.failedNanos(now+2_000_000L);
+    long retry=streak==0?now+frame:now+2_000_000L+Math.min(100_000_000L,frame<<streak);
+    assertEquals(0,p.beginNanos(retry-1_500_000L));
+    now=retry;
+   }
+   assertTrue(p.completeNanos(p.beginNanos(now),now+2_000_000L));
+   p.accepted();now+=frame;
+   assertTrue(p.completeNanos(p.beginNanos(now),now+2_000_000L));p.failedNanos(now+2_000_000L);
+   assertTrue(p.beginNanos(now+frame)>0);
+  }
  }
  @Test public void admitsEveryNominalVsyncWhenCaptureCompletesWithinBudget(){
   for(int fps:new int[]{30,60,90,120}){

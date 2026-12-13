@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import org.duofold.live.wallpaperlayer.AlbumFiles
 import org.duofold.live.wallpaperlayer.PanelPhotos
 import org.duofold.live.wallpaperlayer.WallpaperCrop
 import org.duofold.live.wallpaperlayer.WallpaperRestore
@@ -56,10 +57,20 @@ class WallpaperStudioActivity:ComponentActivity() {
  @Composable private fun Studio(){
   val scope=rememberCoroutineScope()
   var coverJson by rememberSaveable{mutableStateOf("")};var innerJson by rememberSaveable{mutableStateOf("")}
+  var imports by rememberSaveable{mutableStateOf(arrayListOf<String>())}
   var selected by rememberSaveable{mutableIntStateOf(0)}
   var dirty by rememberSaveable{mutableStateOf(false)};var discard by remember{mutableStateOf(false)}
   var busy by remember{mutableStateOf(false)};var message by remember{mutableStateOf("")}
   var enabled by remember{mutableStateOf(WallpaperRestore.enabled(this))};var running by remember{mutableStateOf(WallpaperRestore.status)}
+  fun discardDrafts(exit:Boolean){
+   val candidates=imports.toSet()
+   busy=true
+   scope.launch{
+    withContext(Dispatchers.IO){AlbumFiles.retire(filesDir,candidates,false)}
+    imports=arrayListOf();dirty=false;busy=false;discard=false
+    if(exit)finish() else {resumeEpoch++;message="Changes discarded."}
+   }
+  }
   val cover=if(coverJson.isEmpty()) WallpaperDraft() else WallpaperDraft.parse(coverJson)
   val inner=if(innerJson.isEmpty()) WallpaperDraft() else WallpaperDraft.parse(innerJson)
   val draft=if(selected==0)cover else inner
@@ -95,10 +106,11 @@ class WallpaperStudioActivity:ComponentActivity() {
      }
      try{saveOriginal(this@WallpaperStudioActivity,photo)}finally{photo.recycle()}
     }
+    imports=ArrayList(imports).apply{add(file)}
     if(panel==0)coverJson=WallpaperDraft(file).json() else innerJson=WallpaperDraft(file).json();dirty=true;message="Photo ready. Position it, then save your wallpapers."
    }catch(e:Exception){message="Couldn’t open that photo. Your saved wallpapers are unchanged."}finally{busy=false}}
   }}
-  if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("Leave without saving?")},text={Text("Your saved wallpapers will stay as they are.")},confirmButton={TextButton(onClick={finish()}){Text("Discard changes")}},dismissButton={TextButton(onClick={discard=false}){Text("Keep editing")}})
+  if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("Leave without saving?")},text={Text("Your saved wallpapers will stay as they are.")},confirmButton={TextButton(enabled=!busy,onClick={discardDrafts(true)}){Text("Discard changes")}},dismissButton={TextButton(onClick={discard=false}){Text("Keep editing")}})
   Surface(Modifier.fillMaxSize()){
    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=maxOf(20,(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp-680)/2).dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
     TextButton(onClick={leave()},enabled=!busy){Text("‹  Back to Duo")}
@@ -150,10 +162,10 @@ class WallpaperStudioActivity:ComponentActivity() {
     if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
     if(message.isNotEmpty())Text(message,color=MaterialTheme.colorScheme.secondary,style=MaterialTheme.typography.bodyMedium)
     Button(onClick={busy=true;scope.launch{try{
-     val saved=withContext(Dispatchers.IO){saveAlbum(this@WallpaperStudioActivity,cover,inner)}
-     coverJson=saved.first.json();innerJson=saved.second.json();dirty=false;message=if(enabled)"Saved. Your wallpapers will update automatically." else "Saved. Enable custom wallpaper below when you’re ready."
+     val saved=withContext(Dispatchers.IO){synchronized(AlbumFiles::class.java){saveAlbum(this@WallpaperStudioActivity,cover,inner,imports.toSet())}}
+     imports=arrayListOf();coverJson=saved.first.json();innerJson=saved.second.json();dirty=false;message=if(enabled)"Saved. Your wallpapers will update automatically." else "Saved. Enable custom wallpaper below when you’re ready."
     }catch(e:Exception){message="Couldn’t save. Your previous selection is still available. Try again."}finally{busy=false}}},enabled=!busy&&dirty&&(cover.file.isNotEmpty()||inner.file.isNotEmpty()),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Save wallpapers")}
-    if(dirty)TextButton(onClick={dirty=false;resumeEpoch++;message="Changes discarded."},enabled=!busy,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Discard unsaved changes")}
+    if(dirty)TextButton(onClick={discardDrafts(false)},enabled=!busy,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Discard unsaved changes")}
     SettingsCard("Your wallpaper, on Home","Turn it off any time to return to Samsung’s wallpaper."){
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Custom wallpaper",Modifier.weight(1f));Switch(enabled,{value->
       try{if(value&&(!PrivilegedAccess.pingBinder()||PrivilegedAccess.checkSelfPermission()!=0)){message="Connect Shizuku or root in Advanced Settings first."}else{WallpaperRestore.setEnabled(this@WallpaperStudioActivity,value);if(value)WallpaperRestore.resume(this@WallpaperStudioActivity);enabled=WallpaperRestore.enabled(this@WallpaperStudioActivity)}}catch(e:Exception){message="Save a photo first, or open Advanced Settings for help."}
@@ -171,13 +183,16 @@ class WallpaperStudioActivity:ComponentActivity() {
  companion object {
   private fun saveOriginal(context:Context,bitmap:Bitmap):String {
    val name="wallpaper-${UUID.randomUUID()}.jpg";val file=File(context.filesDir,name)
-   file.outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.JPEG,98,it)){"Photo encoding failed"}}
+   try{file.outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.JPEG,98,it)){"Photo encoding failed"}}}catch(e:Exception){file.delete();throw e}
    return name
   }
-  private fun saveAlbum(context:Context,cover:WallpaperDraft,inner:WallpaperDraft):Pair<WallpaperDraft,WallpaperDraft>{
+  private fun saveAlbum(context:Context,cover:WallpaperDraft,inner:WallpaperDraft,imports:Set<String>):Pair<WallpaperDraft,WallpaperDraft>{
+   val old=runCatching{PanelPhotos.manifest(context)}.getOrNull()
+   val retired=imports+listOfNotNull(old?.optJSONObject("cover")?.optString("file"),old?.optJSONObject("inner")?.optString("file"))
    var c=cover;var i=inner
    if(c.file.isEmpty())c=WallpaperDraft(i.file)
    if(i.file.isEmpty())i=WallpaperDraft(c.file)
+   check(File(context.filesDir,c.file).isFile&&File(context.filesDir,i.file).isFile)
    val legacy=File(context.filesDir,"photo.jpg")
    if(!legacy.exists()){
     val tmp=File(context.filesDir,"photo-studio-next.jpg");Files.copy(File(context.filesDir,c.file).toPath(),tmp.toPath(),StandardCopyOption.REPLACE_EXISTING)
@@ -190,6 +205,7 @@ class WallpaperStudioActivity:ComponentActivity() {
    val album=JSONObject().put("legacyStamp",legacy.lastModified()).put("cover",JSONObject(c.json())).put("inner",JSONObject(i.json()))
    val tmp=File(context.filesDir,"wallpaper-album-next.json");tmp.writeText(album.toString())
    Files.move(tmp.toPath(),File(context.filesDir,PanelPhotos.MANIFEST).toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE)
+   AlbumFiles.retire(context.filesDir,retired,true)
    return c to i
   }
  }

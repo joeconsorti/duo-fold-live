@@ -6,6 +6,7 @@ final class LiveIncomingStreamPolicy {
  private long epoch, requestEpoch, serial, pendingTicket;
  private long nextSlotNs, blockedUntilNs, lastStartNs;
  private long periodNs;
+ private int consecutiveFailures;
 
  void configure(String next, int fps) {
   next = next == null ? "" : next;
@@ -15,6 +16,7 @@ final class LiveIncomingStreamPolicy {
    epoch++;
    nextSlotNs = 0;
    blockedUntilNs = 0;
+   consecutiveFailures = 0;
   } else if (interval != periodNs && nextSlotNs != 0) {
    nextSlotNs = lastStartNs + interval;
   }
@@ -44,7 +46,16 @@ final class LiveIncomingStreamPolicy {
   return !scope.isEmpty() && requestEpoch == epoch;
  }
 
- void failedNanos(long now) { blockedUntilNs = Math.max(blockedUntilNs, now + 100_000_000L); }
+ void accepted() { consecutiveFailures = 0; }
+ void failedNanos(long now) {
+  // First failure uses the next scheduled frame, never a synchronous retry.
+  // Persistent failures back off, independent of callback delivery speed.
+  if(consecutiveFailures>0) {
+   long delay=Math.min(100_000_000L,periodNs << consecutiveFailures);
+   blockedUntilNs=Math.max(blockedUntilNs,now+delay);
+  }
+  consecutiveFailures=Math.min(4,consecutiveFailures+1);
+ }
  static int fps(int selected,int thermal){return Math.min(Math.max(1,selected),thermal>=1?15:30);}
  static int captureSide(int longSide,int percent){return Math.max(128,Math.min(640,Math.max(1,longSide)*RenderQuality.resolution(percent)/100));}
  static boolean fresh(long stamp,long now){return stamp>0&&now>=stamp&&now-stamp<=250;}

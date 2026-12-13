@@ -2,6 +2,22 @@ package org.duofold.live;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class PollCadenceTest {
+ @Test public void onlySettledPartialPoseSlowsDownAndAnyMovementExits(){
+  PollCadence p=new PollCadence();
+  int requests=0;
+  for(int now=0;now<60000;){
+   int period=p.livePeriod(4,false,true,false,90,now);
+   assertEquals(now<250?4:32,period);
+   now+=period;requests++;
+  }
+  assertEquals(1931,requests);
+  assertEquals(4,p.livePeriod(4,false,true,false,91,60000));
+  assertEquals(32,p.livePeriod(4,false,true,false,91,60300));
+  assertEquals(4,p.livePeriod(4,false,true,true,91,60600));
+  assertEquals(4,p.livePeriod(4,false,true,false,Float.NaN,60900));
+  assertEquals(4,p.livePeriod(4,false,false,false,91,61000));
+  assertEquals(16,p.livePeriod(32,true,false,false,180,62000));
+ }
  @Test public void restingDuoBacksOffButFirstMovementImmediatelyRestoresFastPolls(){
   PollCadence cadence=new PollCadence();
   assertEquals(4,cadence.next(true,false,177,172,false,1000));

@@ -89,7 +89,7 @@ public final class LiveB8Controller {
  // This reference has already released its power tokens; here it is read-only.
  private LiveB8Power nativeIdleReader;
  private long nativeProbeAt,nativePairSince,idleRetryAt,idleStillUntil;
- private float idleAnchor=Float.NaN;
+ private float idleAnchor=Float.NaN,idleInstalledAtAngle;
  private void observeIdleMotion(float angle,long now){
   if(phase!=12&&nativeIdleReader==null){idleAnchor=Float.NaN;idleStillUntil=0;return;}
   if(!Float.isFinite(idleAnchor)){idleAnchor=angle;return;}
@@ -110,7 +110,10 @@ public final class LiveB8Controller {
       &&!LiveB8Policy.endpoint(latest.angle,latest.open);
  }
  private boolean idleEligible(){
-  if(!partialV2()||SystemClock.elapsedRealtime()<idleStillUntil)return false;
+  // Stillness gates installation only. Once mounted, keep the same surface
+  // until the pause latch releases or an ownership / routing check fails.
+  if(!partialV2()||(idleBlack==null&&SystemClock.elapsedRealtime()<idleStillUntil))return false;
+  if(idleBlack!=null&&org.duofold.live.V2Settle.resume(idleInstalledAtAngle,input.angle))return false;
   if(active)return phase==12&&nativeSwitchAt==0&&power!=null&&!power.canceled
       &&(softwareNativeHold?anglePrimary(input.angle,current)==current:pauseRequested);
   return nativeIdleReader!=null&&pauseRequested;
@@ -139,6 +142,7 @@ public final class LiveB8Controller {
    LiveB8IdleBlack guard=LiveB8IdleBlack.show(reader,primary,peer,
      ()->idleEligible()&&(active||atNativePosture(reader)));
    if(guard!=null){
+    idleInstalledAtAngle=input.angle;
     idleBlack=guard;
     idleBlackStatus="Idle black: submitted "+guard.placement();
     log("IDLE_BLACK_SUBMITTED "+guard.placement());
@@ -1326,7 +1330,7 @@ public final class LiveB8Controller {
   int base=input.angle<=0?0:3;
   String physical=base==0?cover:inner;
   if(completed&&direct&&completionPower!=null&&completionTask!=null&&!physical.isEmpty()&&endpointEligible(base)){
-   endpointCheck=new LiveB8EndpointCheck(completionPower,completionTask,base,physical,SystemClock.elapsedRealtime(),departure.rotation);
+   endpointCheck=new LiveB8EndpointCheck(completionPower,completionTask,base,physical,SystemClock.elapsedRealtime(),departure.rotation,liveOutgoing());
    checkEndpoint();
   }
   if(endpointCheck==null)departure=DepartureRotation.NONE;

@@ -517,6 +517,66 @@ public final class LiveIncomingControllerTest {
    check(!p.held(),"20 degrees of return motion resumes");
   }
  }
+
+ private static void testRotationDeadline() throws Exception {
+  liveOutgoing=true;
+  for(boolean timeout:new boolean[]{false,true})for(int origin:new int[]{1,2}){
+   LiveB8Controller c=begin(origin,0);
+   LiveB8Power.rotation=LiveB8Power.secondaryRotation=1;
+   run(c,origin==1?145:35,650);
+   LiveB8Power.base=origin==1?0:3;
+   long[] retired={-1};
+   LiveB8Power.onClose=()->{LiveB8Power.rotation=3;retired[0]=SystemClock.now;};
+   float end=origin==1?0:180;
+   for(int n=0;n<120&&retired[0]<0;n++)step(c,end);
+   check(retired[0]>0,"native release must have occurred");
+   long owner=c.rotationSession();
+   run(c,end,1000);
+   check(owner>0&&c.rotationSession()==owner,"orientation held past the old half-second timeout");
+   LiveB8Power.rotation=1;run(c,end,50);
+   check(c.rotationSession()==owner,"one sample is insufficient");
+   LiveB8Power.rotation=3;run(c,end,100);
+   check(c.rotationSession()==owner,"unstable readback resets confirmation");
+   if(timeout){
+    run(c,end,2200);
+    check(c.rotationSession()==0&&c.report().contains("UNRESOLVED native orientation settling"),"bounded failed recovery");
+   }else{
+    LiveB8Power.rotation=1;run(c,end,200);
+    check(c.rotationSession()==0,"stable correct orientation releases ownership");
+   }
+   stop(c);
+  }
+ }
+ private static void testIdleGap() throws Exception {
+  for(int origin:new int[]{1,2}){
+   LiveB8Controller c=begin(origin,0);
+   LiveB8Power.smallPanels=LiveB8Power.localIds=true;
+   float pose=origin==1?130:40, sign=origin==1?-1:1;
+   run(c,origin==1?145:35,650);
+   org.duofold.live.HingePausePolicy latch=new org.duofold.live.HingePausePolicy();
+   for(int t=0;t<1900;t+=25){
+    long now=SystemClock.now+25;
+    latch.update(true,now,now,pose,172,origin,4,false,true,1100);
+    c.pause(latch.held(),latch.sourcePrimary());step(c,pose);
+   }
+   expectParked(c,origin,"initially parked");
+   IdlePanelPixels.checkBoth(3-origin,"original settle");
+   long proof=c.settledPanels().settledAt;
+   for(int change:new int[]{0,4,5,10,15,19}){
+    long now=SystemClock.now+25;float angle=pose+sign*change;
+    latch.update(true,now,now,angle,172,origin,4,false,true,1100);
+    c.pause(latch.held(),latch.sourcePrimary());step(c,angle);
+    check(latch.held()&&c.sceneSession()==0&&c.settledPanels().settledAt==proof,"same settled pair through sub-threshold motion");
+    IdlePanelPixels.checkBoth(3-origin,"keep black at delta "+change);
+   }
+   long now=SystemClock.now+25;float resume=pose+sign*20;
+   latch.update(true,now,now,resume,172,origin,4,false,true,1100);
+   c.pause(latch.held(),latch.sourcePrimary());step(c,resume);
+   check(!latch.held(),"real motion ends the latch");
+   IdlePanelPixels.checkBoth(0,"withdraw before new animation");
+   stop(c);
+  }
+ }
  public static void main(String[] args)throws Exception{
   LiveB8ControllerTest.root=new File(args[0]);tick=LiveB8Controller.class.getDeclaredMethod("tick");tick.setAccessible(true);
   // Run the ordinary Live V2 route before any developer button has been pressed.
@@ -534,6 +594,8 @@ public final class LiveIncomingControllerTest {
   org.duofold.live.DiagnosticWindow.setDeadline(Long.MAX_VALUE);
   fold8Motion(true);
   rotationOwnership();
+  testRotationDeadline();
+  testIdleGap();
   rendererRemovalKeepsRotation();
   settledBlackPixels();
   settledPhotoRouting();

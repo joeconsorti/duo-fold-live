@@ -11,18 +11,27 @@ final class LiveB8EndpointCheck {
     private final String physical;
     private final int rotation;
     private final long deadline;
+    private final boolean confirmRotation;
+    private boolean confirmedOnce;
     private long next, observedAt;
     private String previous = "";
-    private boolean repaired;
+    private boolean repaired, correctionStarted;
     boolean finished;
 
     LiveB8EndpointCheck(LiveB8Power power, LiveB8Task task, int base, String physical, long now, int rotation) {
+        this(power, task, base, physical, now, rotation, false);
+    }
+
+    LiveB8EndpointCheck(LiveB8Power power, LiveB8Task task, int base, String physical, long now, int rotation, boolean liveBoth) {
+        confirmRotation = liveBoth && rotation >= 0;
         this.rotation = rotation;
         this.power = power;
         this.task = task;
         this.base = base;
         this.physical = physical;
-        deadline = now + 500;
+        // Observe a delayed native remap without keeping a display override.
+        // Always restore the user's rotation setting if Android never settles.
+        deadline = now + (confirmRotation ? 3000 : 500);
     }
 
     private boolean nativeEndpoint(BooleanSupplier eligible) {
@@ -47,6 +56,18 @@ final class LiveB8EndpointCheck {
         }
         if (now < next) return "";
         next = now + 50;
+        boolean repeat = confirmedOnce;
+        confirmedOnce = false;
+        try {
+            return observe(eligible, now, repeat);
+        } catch (Exception unavailable) {
+            if (!confirmRotation || correctionStarted || !eligible.getAsBoolean()) throw unavailable;
+            previous = "native display unavailable";
+            return "";
+        }
+    }
+
+    private String observe(BooleanSupplier eligible, long now, boolean repeat) throws Exception {
         if (power.state(true) != base) {
             previous = "native posture settling";
             return "";
@@ -74,6 +95,11 @@ final class LiveB8EndpointCheck {
             return "SKIPPED posture changed during check";
         }
         if (issue.isEmpty()) {
+            if (confirmRotation && !repeat) {
+                confirmedOnce = true;
+                previous = "confirming stable orientation and layout";
+                return "";
+            }
             finished = true;
             return repaired ? "REPAIR_VERIFIED state and layout; pixels unmeasured"
                     : "OK native state, panel and layout; pixels unmeasured";
@@ -90,7 +116,9 @@ final class LiveB8EndpointCheck {
         }
         // A different state owner or unresolved physical remap is not authority to
         // force a new display mode. Only release our client's known last request.
+        if (confirmRotation && current == base && !physical.equals(actual)) return "";
         if (current != base) {
+            correctionStarted = true;
             if (!power.releaseEndpointOverride(base, current, eligible)) {
                 finished = true;
                 return "UNRESOLVED foreign or changed state";
@@ -102,9 +130,12 @@ final class LiveB8EndpointCheck {
             // Give Android the remaining observation budget. Do not report a
             // successful correction or "layout changed" when none was attempted.
             return "";
-        } else if (!task.repairEndpointLayout(physical, issue, () -> nativeEndpoint(eligible))) {
-            finished = true;
-            return "SKIPPED layout changed before correction";
+        } else {
+            correctionStarted = true;
+            if (!task.repairEndpointLayout(physical, issue, () -> nativeEndpoint(eligible))) {
+                finished = true;
+                return "SKIPPED layout changed before correction";
+            }
         }
         repaired = true;
         return "REPAIR_SUBMITTED " + issue + "; readback pending";

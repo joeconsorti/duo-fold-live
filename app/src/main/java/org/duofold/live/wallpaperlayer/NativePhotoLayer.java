@@ -5,7 +5,7 @@ public final class NativePhotoLayer extends DisplayAreaOrganizer {
  final HashMap<IBinder,Entry> layers=new HashMap<>();final Consumer<String> note;final Consumer<Throwable> failed;
  final android.content.Context context;final boolean independent;int independentCount;
  PanelPhotos album;
- boolean registered,closed;Bitmap hardware;HardwareBuffer buffer;
+ boolean registered,closed;Bitmap hardware;HardwareBuffer buffer;PhotoBuffer pixels;
  private boolean backdropVisible=true,secondaryParked;
  private boolean parked(Entry e){return secondaryParked && e.info.displayId==1;}
  private void visibility(SurfaceControl.Transaction tx,Entry e){
@@ -46,13 +46,11 @@ public final class NativePhotoLayer extends DisplayAreaOrganizer {
   note.accept("Native compositor photo active: "+layers.size()+" display area(s)");
  }
  public void setPhoto(Bitmap photo){
-  Bitmap next=photo.copy(Bitmap.Config.HARDWARE,false);if(next==null)throw new IllegalStateException("Hardware photo conversion failed");
-  HardwareBuffer nextBuffer=next.getHardwareBuffer();HardwareBuffer old=buffer;
-  hardware=next;buffer=nextBuffer;
+  PhotoBuffer old=pixels;
+  pixels=PhotoBuffer.acquire(photo);hardware=pixels.hardware;buffer=pixels.buffer;
   try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()){
    for(Entry e:layers.values())if(!parked(e)&&!e.restorePending)geometry(t,e);t.apply();
-  }
-  if(old!=null)old.close();
+  }finally{if(old!=null)old.close();}
  }
  void attach(DisplayAreaInfo info,SurfaceControl parent)throws Exception{
   if(closed){parent.release();return;}
@@ -173,6 +171,6 @@ void geometry(SurfaceControl.Transaction t,Entry e){e.lastGeometry=null;
  public void onDisplayAreaAppeared(DisplayAreaInfo info,SurfaceControl leash){try{attach(info,leash);}catch(Throwable e){failed.accept(e);}}
  public void onDisplayAreaInfoChanged(DisplayAreaInfo info){if(closed)return;Entry e=layers.get(info.token.asBinder());if(e==null)return;boolean wasParked=parked(e);e.info=info;e.lastGeometry=null;if(wasParked&&parked(e))return;if(!parked(e)){refreshDisplays();return;}e.restorePending=true;try(SurfaceControl.Transaction tx=new SurfaceControl.Transaction()){visibility(tx,e);tx.apply();}catch(RuntimeException error){failed.accept(error);}}
  public void onDisplayAreaVanished(DisplayAreaInfo info){Entry e=layers.remove(info.token.asBinder());if(e!=null){if(e.wake!=null)independentCount--;e.remove();}}
- public void close(){if(closed)return;closed=true;for(Entry e:layers.values())try{e.remove();}catch(Exception error){note.accept("Native child cleanup: "+error);}layers.clear();if(registered){registered=false;try{unregisterOrganizer();}catch(Exception e){note.accept("Native organizer cleanup: "+e);}}if(buffer!=null){buffer.close();buffer=null;}hardware=null;}
+ public void close(){if(closed)return;closed=true;for(Entry e:layers.values())try{e.remove();}catch(Exception error){note.accept("Native child cleanup: "+error);}layers.clear();if(registered){registered=false;try{unregisterOrganizer();}catch(Exception e){note.accept("Native organizer cleanup: "+e);}}if(pixels!=null){pixels.close();pixels=null;buffer=null;}hardware=null;}
  static class Entry{boolean restorePending;String lastSize="";PhotoGeometryKey lastGeometry;DisplayAreaInfo info;SurfaceControl wake;final SurfaceControl parent,child;Entry(DisplayAreaInfo i,SurfaceControl p,SurfaceControl c){info=i;parent=p;child=c;}void remove(){try(SurfaceControl.Transaction t=new SurfaceControl.Transaction()){t.setVisibility(child,false).reparent(child,null);if(wake!=null)t.setVisibility(wake,false).reparent(wake,null);t.apply();}finally{releaseHandles();}}void releaseHandles(){if(wake!=null){wake.release();wake=null;}child.release();parent.release();}}
 }

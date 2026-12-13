@@ -4,6 +4,7 @@ Requires JDK 17 and ANDROID_HOME (API 36, build-tools 35.0.0).
 Set GRADLE_BIN to a locally installed Gradle 8.13 executable if needed.
 Keep ~/.android/debug.keystore private and backed up for compatible test updates.
 """
+import argparse
 import hashlib
 import os
 import re
@@ -15,6 +16,11 @@ from package_local_test import require_clean, package
 from urllib.parse import urlparse
 
 root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument('--cloud-test-slot', action='store_true')
+cloud = parser.parse_args().cloud_test_slot
+variant = ['-PphysicalFoldTrial','-PcloudTestSlot'] if cloud else []
+app_id = 'org.duofold.live.cloud2.physical.test' if cloud else 'org.duofold.live.test'
 env = os.environ.copy()
 proxy = urlparse(env.get('HTTPS_PROXY', ''))
 options = env.get('GRADLE_OPTS', '')
@@ -26,7 +32,7 @@ require_clean()
 source_commit = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root)
 started = time.monotonic()
 subprocess.run([env.get('GRADLE_BIN', str(root/'gradlew')), '--no-daemon',
-                '--console=plain', '--no-build-cache', 'clean', 'testGithubDebugUnitTest', 'assembleGithubDebug'],
+                '--console=plain', '--no-build-cache', *variant, 'clean', 'testGithubDebugUnitTest', 'assembleGithubDebug'],
                cwd=root, env=env, check=True)
 if source_commit != subprocess.check_output(['git','rev-parse','HEAD'],cwd=root):
     raise SystemExit('Source commit changed during build; rebuild before packaging.')
@@ -41,7 +47,7 @@ badging = subprocess.check_output([str(aapt), 'dump', 'badging', str(apk)], text
 package_line = badging.splitlines()[0]
 if (f"versionCode='{expected_code}'" not in package_line
         or f"versionName='{expected_name}'" not in package_line
-        or "name='org.duofold.live.test'" not in package_line):
+        or f"name='{app_id}'" not in package_line):
     raise SystemExit('APK identity/version does not match committed source: ' + package_line)
 out = root/'build/local-test' 
 out.mkdir(parents=True, exist_ok=True)

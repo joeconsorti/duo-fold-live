@@ -58,12 +58,10 @@ public class PhotoInstrumentation extends Instrumentation {
    // These three actions are protected system broadcasts. USER_PRESENT may be sent
    // by SystemUI, which a NOT_EXPORTED receiver cannot receive on some firmware.
    getTargetContext().registerReceiver(screenEvents,filter,Context.RECEIVER_EXPORTED);
-   runOnMainSync(()->{
-    host=new LayerHost(getTargetContext());host.transitionSink=this::transition;
-    try {host.start(ParcelFileDescriptor.open(new File(getTargetContext().getFilesDir(),"photo.jpg"),ParcelFileDescriptor.MODE_READ_ONLY));}
-    catch(Exception e){host.recordFailure(e);host.stop("Photo startup failed: "+e);}
-   });
-   try{PanelPhotos initial=PanelPhotos.load(getTargetContext());runOnMainSync(()->host.updateAlbum(initial));}catch(Exception e){transition("Album unavailable; original photo retained: "+e);}
+   File photo=new File(getTargetContext().getFilesDir(),"photo.jpg");
+   long photoVersion=photo.lastModified(),nextReport=0,albumRetryAt=0;
+   String albumVersion=PanelPhotos.version(getTargetContext());
+   if(!startHost(photo)){albumVersion="";albumRetryAt=SystemClock.elapsedRealtime()+5000;}
    if(!new File(getTargetContext().getFilesDir(),"legacy-renderer").exists()&&host.running){
     try{
      String hierarchy;
@@ -87,8 +85,7 @@ public class PhotoInstrumentation extends Instrumentation {
      host.homePhoto.album=host.album;host.homePhoto.secondaryParked=host.secondaryParked;host.homePhoto.start();
     }catch(Throwable e){host.trace("Home transition photo unavailable; existing wallpaper retained: "+LayerHost.reason(e));}
    });
-   File photo=new File(getTargetContext().getFilesDir(),"photo.jpg");
-   long photoVersion=photo.lastModified(),nextReport=0;String albumVersion=PanelPhotos.version(getTargetContext());
+   Bitmap published=host.bitmap;
    String previousState=null;
    while(true){
     String state=host.state;
@@ -101,17 +98,33 @@ public class PhotoInstrumentation extends Instrumentation {
      nextReport=SystemClock.elapsedRealtime()+3000;
     }
     if(!host.running)break;
-    long changed=photo.lastModified();
-    if(changed!=photoVersion){
-     // Decode away from the UI thread; publish only a complete, valid replacement.
-     Bitmap replacement=BitmapFactory.decodeFile(photo.getAbsolutePath());
-     if(replacement!=null){runOnMainSync(()->{host.updatePhoto(replacement);host.journal.phase("Custom photo updated");});photoVersion=changed;}
-    }
-    String nextAlbumVersion=PanelPhotos.version(getTargetContext());
-    if(!nextAlbumVersion.equals(albumVersion)){try{PanelPhotos next=PanelPhotos.load(getTargetContext());runOnMainSync(()->host.updateAlbum(next));albumVersion=nextAlbumVersion;}catch(Exception e){transition("Album update deferred; previous photos retained: "+e);albumVersion=nextAlbumVersion;}}
+    // Keep the consent/stop path responsive even while the UI is asleep.
     if(!org.duofold.live.RuntimeConsent.ready(getTargetContext())||stop.exists()||!WallpaperRestore.enabled(getTargetContext())){
      runOnMainSync(()->host.stop("Custom wallpaper disabled; original wallpaper unchanged"));
      continue;
+    }
+    if(host.sleeping()){Thread.sleep(500);continue;}
+    long changed=photo.lastModified();
+    String nextAlbumVersion=PanelPhotos.version(getTargetContext());
+    if((changed!=photoVersion||!nextAlbumVersion.equals(albumVersion))&&SystemClock.elapsedRealtime()>=albumRetryAt){
+     try{
+      boolean replace=changed!=photoVersion;
+      Bitmap replacement=replace?BitmapFactory.decodeFile(photo.getAbsolutePath()):published;
+      if(replacement==null)throw new IOException("Incomplete wallpaper");
+      PanelPhotos next=PanelPhotos.load(getTargetContext(),replacement);
+      if(changed!=photo.lastModified()||!nextAlbumVersion.equals(PanelPhotos.version(getTargetContext()))){
+       if(next!=null)next.close();
+       throw new IOException("Wallpaper changed during decode");
+      }
+      runOnMainSync(()->{
+       if(replace){host.updatePhoto(replacement);host.journal.phase("Custom photo updated");}
+       host.updateAlbum(next);
+      });
+      published=replacement;photoVersion=changed;albumVersion=nextAlbumVersion;
+     }catch(Exception e){
+      albumRetryAt=SystemClock.elapsedRealtime()+5000;
+      transition("Album update deferred; previous photos retained: "+e);
+     }
     }
     HomePhotoLayer homeLayer=host.homePhoto;if(homeLayer!=null)host.main.post(homeLayer::heartbeat);
     Thread.sleep(500);
@@ -125,6 +138,21 @@ public class PhotoInstrumentation extends Instrumentation {
    if(automation!=null)try{automation.dropShellPermissionIdentity();}catch(Throwable ignored){}
    running=false;finish(0,new Bundle());
   }
+ }
+ private boolean startHost(File photo){
+   // Decode before creating windows, so the very first draw has both crops.
+   Bitmap fallback=BitmapFactory.decodeFile(photo.getPath());
+   PanelPhotos loaded=null;
+   boolean valid=true;
+   try{loaded=PanelPhotos.load(getTargetContext(),fallback);}
+   catch(Exception e){valid=false;transition("Album unavailable; original photo retained: "+e);}
+   PanelPhotos initial=loaded;
+   runOnMainSync(()->{
+    host=new LayerHost(getTargetContext());host.transitionSink=this::transition;
+    try {host.start(ParcelFileDescriptor.open(photo,ParcelFileDescriptor.MODE_READ_ONLY),fallback,initial);}
+    catch(Exception e){host.recordFailure(e);host.stop("Photo startup failed: "+e);}
+   });
+   return valid;
  }
  void publish(String report){
   report="Report sequence: "+(++reportNumber)+"; captured elapsed ms: "+SystemClock.elapsedRealtime()+"\n"+report;

@@ -4,7 +4,7 @@ val cloudTrial = physicalTrial && providers.gradleProperty("cloudTestSlot").isPr
 android {
  namespace = "org.duofold.live"
  compileSdk = 36
- defaultConfig { manifestPlaceholders["appLabel"]="Duo Fold Live"; applicationId = "org.duofold.live"; minSdk = 34; targetSdk = 36; versionCode = 1433; versionName = "3.6.1-reconstructed" }
+ defaultConfig { manifestPlaceholders["appLabel"]="Duo Fold Live"; applicationId = "org.duofold.live"; minSdk = 34; targetSdk = 36; versionCode = 1434; versionName = "3.6.2-alpha.1-reconstructed" }
  flavorDimensions += "distribution"
  productFlavors {
   create("github") { dimension="distribution"; buildConfigField("boolean","IS_PLAY","false") }
@@ -15,7 +15,7 @@ android {
   storeFile=file(releaseKey); storePassword=System.getenv("DUO_STORE_PASSWORD")
   keyAlias=System.getenv("DUO_KEY_ALIAS"); keyPassword=System.getenv("DUO_KEY_PASSWORD")
  } }
- buildTypes { getByName("debug") { applicationIdSuffix=when { cloudTrial -> ".cloud.physical.test"; physicalTrial -> ".physical.test"; else -> ".test" }; versionNameSuffix="-local"; manifestPlaceholders["appLabel"]=when { cloudTrial -> "Duo Fold V2 Cloud Test"; physicalTrial -> "Duo Fold V2 Physical Test"; else -> "Duo Fold Live Test" } }; getByName("release") { isMinifyEnabled=false; isShrinkResources=false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")); if (releaseKey != null) signingConfig=signingConfigs.getByName("standalone") } }
+ buildTypes { getByName("debug") { applicationIdSuffix=when { cloudTrial -> ".cloud2.physical.test"; physicalTrial -> ".physical.test"; else -> ".test" }; versionNameSuffix="-local"; manifestPlaceholders["appLabel"]=when { cloudTrial -> "Duo Fold Cloud Test 2"; physicalTrial -> "Duo Fold V2 Physical Test"; else -> "Duo Fold Live Test" } }; getByName("release") { isMinifyEnabled=false; isShrinkResources=false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")); if (releaseKey != null) signingConfig=signingConfigs.getByName("standalone") } }
  buildFeatures { compose=true; buildConfig=true }
  compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget="17" }

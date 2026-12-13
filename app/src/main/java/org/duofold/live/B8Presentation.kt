@@ -201,11 +201,15 @@ internal object B8Presentation {
    if(animationEnabled&&direct&&reason!="service destroyed")StandaloneService.instance?.let{prepareGlass(it)}
   }
  }
+ private var configuredRevision=-1L
  @JvmStatic fun update(context:Context,info:Bundle?){
+  val next=info?.getLong("session")?:0L
+  val settings=RuntimeSettings.get(context)
+  if(next==0L&&session==0L&&configuredRevision==settings.revision()){GlassFrames.b8CapturePause(info?.getBoolean("pauseCapture")==true);return}
   GlassFrames.configure(context)
   B8PanelGeometry.initialize(context)
-  snapshots=FoldingModeSettings.coordinatedSnapshots(RuntimeSettings.get(context))
-  val next=info?.getLong("session")?:0L
+  snapshots=FoldingModeSettings.coordinatedSnapshots(settings)
+  configuredRevision=settings.revision()
   val host=StandaloneService.instance
   if(next==0L||host==null||!allowed(context)) {if(session!=0L)clear("controller/setting ended");GlassFrames.b8CapturePause(info?.getBoolean("pauseCapture")==true);return}
   if(next==blocked)return

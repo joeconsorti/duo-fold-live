@@ -242,4 +242,16 @@ public class SettledPhotoHostTest {
         assertPhoto(0, Color.MAGENTA);
         assertPhoto(1, Color.MAGENTA);
     }
+
+    @Test public void sleepReducesMaintenanceAndWakeImmediatelyRestoresIt() {
+        PowerManager pm=RuntimeEnvironment.getApplication().getSystemService(PowerManager.class);
+        shadowOf(pm).setIsInteractive(false);
+        host.screenEvent(android.content.Intent.ACTION_SCREEN_OFF);
+        assertFalse(host.sleeping());
+        android.os.SystemClock.sleep(3100);
+        assertTrue(host.sleeping());
+        shadowOf(pm).setIsInteractive(true);
+        host.screenEvent(android.content.Intent.ACTION_SCREEN_ON);
+        assertFalse(host.sleeping());
+    }
 }

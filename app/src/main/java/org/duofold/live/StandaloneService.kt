@@ -448,6 +448,7 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         CoverBridge.clear();transientOffStarted=0L
         closeScreenshotWindow();dismissSecondary();hide();strength=0f
     }
+    private var lastGuardSettings=-1L
     private val sourceGuard=object:Runnable {override fun run(){
         if(deferredPrimaryUpdate)updateDisplay("resolved remap retry")
         // SCREEN_ON may arrive before keyguard unlock; retry independently of broadcasts.
@@ -457,9 +458,20 @@ class StandaloneService : AccessibilityService(), DisplayManager.DisplayListener
         val fresh=LiveAngles.poseAvailable()
         if(!fresh && (active || sourceWasFresh)){hide();note("Effect paused — waiting for fresh angles; see handoff trace for display hold")}
         sourceWasFresh=fresh
-        if(!FoldingModeSettings.standaloneLiveV2(settings()) ||
-            !settings().getBoolean(FoldingModeSettings.EARLY_HANDOFF_KEY,true) ||
-            LiveV2Outgoing.session!=0L || outgoingWindow!=null || secondary!=null || nativeOverlay!=null)refreshSecondary()
+        // The coordinated renderer owns its windows. Avoid rediscovering the
+        // displays and dismissing empty legacy hosts four times per second.
+        val revision=settings().revision()
+        val legacyFree=outgoingWindow==null && secondary==null && nativeOverlay==null &&
+            screenshotWindow==null && departingHost==null && incomingPreview==null && !secondaryRefreshPending
+        if(FoldingModeSettings.coordinatedLive(settings())){
+            if(revision!=lastGuardSettings || !legacyFree)refreshSecondary()
+            lastGuardSettings=revision
+        }else{
+            lastGuardSettings=-1L
+            if(!FoldingModeSettings.standaloneLiveV2(settings()) ||
+                !settings().getBoolean(FoldingModeSettings.EARLY_HANDOFF_KEY,true) ||
+                LiveV2Outgoing.session!=0L || outgoingWindow!=null || secondary!=null || nativeOverlay!=null)refreshSecondary()
+        }
         handler.postDelayed(this,250)
     }}
     private fun hide(){HandoffStartupTrace.event("HOST_HIDE","active=$active; fresh=${LiveAngles.fresh()}; allowed=${LiveAngles.effectAllowed}");view?.alpha=0f;active=false}

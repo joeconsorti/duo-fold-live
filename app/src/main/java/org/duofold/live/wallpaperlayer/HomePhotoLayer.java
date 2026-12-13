@@ -205,7 +205,7 @@ final class HomePhotoLayer {
   }
  }
  PanelPhotos album;
- Bitmap hardware;HardwareBuffer buffer;
+ Bitmap hardware;HardwareBuffer buffer;PhotoBuffer pixels;
  HomePhotoLayer(Context c,UiAutomation a,Handler h,Consumer<String> n,Bitmap photo,IntFunction<SurfaceControl> parent)throws Exception{
   context=c;automation=a;main=h;note=n;photoParent=parent;
   attachment=new WindowAttachment(a);
@@ -515,11 +515,11 @@ void geometry(SurfaceControl.Transaction tx,Entry e)throws Exception{e.lastGeome
   finally{if(tx!=null)tx.close();}
  }
  void setPhoto(Bitmap photo){
-  Bitmap next=photo.copy(Bitmap.Config.HARDWARE,false);if(next==null)throw new IllegalStateException("Cannot prepare Home photo");
-  HardwareBuffer old=buffer;hardware=next;buffer=next.getHardwareBuffer();
+  PhotoBuffer old=pixels;
+  pixels=PhotoBuffer.acquire(photo);hardware=pixels.hardware;buffer=pixels.buffer;
   try(SurfaceControl.Transaction tx=new SurfaceControl.Transaction()){for(Entry e:entries.values()){tx.setBuffer(e.photo,buffer);geometry(tx,e);}for(Entry e:bridges.values())if(e.photo!=null){tx.setBuffer(e.photo,buffer);geometry(tx,e);}tx.apply();}catch(Exception e){status="Home photo update failed: "+e.getClass().getSimpleName();}finally{if(old!=null)old.close();}
  }
- void close(){if(closed)return;closed=true;resetBridges();main.removeCallbacks(bridgeTick);worker.shutdown();for(Entry e:pending.values())e.close();pending.clear();for(Entry e:entries.values())e.close();entries.clear();if(buffer!=null){buffer.close();buffer=null;}hardware=null;}
+ void close(){if(closed)return;closed=true;resetBridges();main.removeCallbacks(bridgeTick);worker.shutdown();for(Entry e:pending.values())e.close();pending.clear();for(Entry e:entries.values())e.close();entries.clear();if(pixels!=null){pixels.close();pixels=null;buffer=null;}hardware=null;}
  record Target(int window,int display,String pkg,String physical){}
  static final class Entry{final Target target;final SurfaceControl anchor;final AttachmentRequest request=new AttachmentRequest(SystemClock.elapsedRealtime());SurfaceControl photo;PhotoGeometryKey lastGeometry;int rebindFailures,commitAttempts;final WakeHomeHandoffPolicy.Attachment home=new WakeHomeHandoffPolicy.Attachment();boolean commitPending,commitLocked,requestedLocked;AttachmentRequest rebind;long nextRebind,commitEpoch=-1;boolean bridgeReady,bridgeShown,released,handoffPending;Entry(Target t,SurfaceControl a){target=t;anchor=a;}void detach(SurfaceControl.Transaction tx){if(photo!=null)tx.setVisibility(photo,false).reparent(photo,null);tx.setVisibility(anchor,false).reparent(anchor,null);}void release(){if(released)return;released=true;if(photo!=null)photo.release();anchor.release();}void close(){request.cancel();if(rebind!=null)rebind.cancel();if(released)return;try(SurfaceControl.Transaction tx=new SurfaceControl.Transaction()){detach(tx);tx.apply();}catch(RuntimeException ignored){}finally{release();}}}
 }

@@ -22,16 +22,19 @@ public final class PanelPhotos implements AutoCloseable {
   return j;
  }
  public static String version(Context c){File a=new File(c.getFilesDir(),MANIFEST),b=new File(c.getFilesDir(),"photo.jpg");return a.lastModified()+":"+a.length()+":"+b.lastModified();}
- public static PanelPhotos load(Context c)throws Exception{
+ public static PanelPhotos load(Context c,Bitmap fallback)throws Exception{
   JSONObject j=manifest(c);if(!j.has("cover")&&!j.has("inner"))return null;
   Photo cover=null,inner=null;HashMap<String,Asset> assets=new HashMap<>();
-  try{cover=read(c,j.optJSONObject("cover"),assets);inner=read(c,j.optJSONObject("inner"),assets);return new PanelPhotos(cover,inner);}
+  try{cover=read(c,j.optJSONObject("cover"),assets,fallback);inner=read(c,j.optJSONObject("inner"),assets,fallback);return new PanelPhotos(cover,inner);}
   catch(Exception e){if(cover!=null)cover.close();if(inner!=null)inner.close();throw e;}
  }
- private static Photo read(Context c,JSONObject j,HashMap<String,Asset> assets)throws Exception{
+ private static Photo read(Context c,JSONObject j,HashMap<String,Asset> assets,Bitmap fallback)throws Exception{
   if(j==null)return null;
   String file=j.getString("file");if(!file.matches("wallpaper-[a-zA-Z0-9-]+\\.jpg"))throw new IOException("Invalid album photo");
-  Asset asset=assets.get(file);if(asset==null){Bitmap bitmap=BitmapFactory.decodeFile(new File(c.getFilesDir(),file).getPath());if(bitmap==null)throw new IOException("Cannot decode saved wallpaper");asset=new Asset(bitmap);assets.put(file,asset);}
+  Asset asset=assets.get(file);if(asset==null){File path=new File(c.getFilesDir(),file);
+   Bitmap bitmap=fallback!=null&&AlbumFiles.same(path,new File(c.getFilesDir(),"photo.jpg"))
+       ?fallback:BitmapFactory.decodeFile(path.getPath());
+   if(bitmap==null)throw new IOException("Cannot decode saved wallpaper");asset=new Asset(bitmap);assets.put(file,asset);}
   return new Photo(asset,(float)j.optDouble("zoom",1),(float)j.optDouble("x",.5),(float)j.optDouble("y",.5));
  }
  public Photo forDisplay(Display d,int width,int height){
@@ -54,8 +57,10 @@ public final class PanelPhotos implements AutoCloseable {
   public void close(){asset.close();}
  }
  private static final class Asset {
-  final Bitmap bitmap;Bitmap hardware;HardwareBuffer buffer;Asset(Bitmap b){bitmap=b;}
-  HardwareBuffer buffer(){if(buffer==null){hardware=bitmap.copy(Bitmap.Config.HARDWARE,false);if(hardware==null)throw new IllegalStateException("Cannot prepare wallpaper buffer");buffer=hardware.getHardwareBuffer();}return buffer;}
-  public void close(){if(buffer!=null){buffer.close();buffer=null;}hardware=null;/* Views may finish a queued draw; let Bitmap lifetime follow its references. */}
+  final Bitmap bitmap;
+  private PhotoBuffer pixels;
+  Asset(Bitmap b){bitmap=b;}
+  HardwareBuffer buffer(){if(pixels==null)pixels=PhotoBuffer.acquire(bitmap);return pixels.buffer;}
+  public void close(){if(pixels!=null){pixels.close();pixels=null;}}
  }
 }

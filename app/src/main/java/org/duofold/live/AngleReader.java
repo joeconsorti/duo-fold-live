@@ -278,7 +278,45 @@ public class AngleReader extends Binder {
      hingePause.settled(heartbeat),rotationOwned||b8Route&&b8!=null&&b8.sceneSession()>0,handoff.probeHolding()),
      last>0&&heartbeat-last<750,effectiveAngle,openThreshold,
      coordinatedLive?(rotationOwned?departure.id:0):b8Route&&b8!=null&&b8.directScene()?b8.rotationSession():-1,last);
-   if(b8!=null){long session=b8.sceneSession();Bundle scene=new Bundle();float rest=b8.closingRestFor(session);if(Float.isFinite(rest)){scene.putBoolean("earlyClosingSource",true);scene.putFloat("departureRestAngle",rest);}scene.putInt("heldRotation",rotationOwned?departure.rotation:-1);scene.putLong("pauseReturnAt",b8.pauseReturnAt());scene.putLong("pauseFadeAt",b8.pauseFadeAt());scene.putLong("session",session);scene.putLong("inputReceivedAt",b8.sceneInputAt());scene.putBoolean("direct",b8.directScene());scene.putBoolean("liveIncoming",b8.liveIncoming());scene.putBoolean("liveOutgoing",b8.liveOutgoing());scene.putBoolean("primaryRequested",b8.primaryRequested());scene.putBoolean("nativeReadinessOnly",b8.nativeReadinessOnly());scene.putString("directStage",b8.directStage());scene.putBoolean("sceneMapped",b8.sceneMapped());scene.putInt("revision",b8.sceneRevision());scene.putInt("captureDisplay",b8.captureDisplay());scene.putString("capturePhysical",b8.capturePhysical());scene.putLong("primaryCheck",b8.primaryCheck());scene.putString("primaryCheckPhysical",b8.primaryCheckPhysical());scene.putBoolean("live",b8.livePresentation());scene.putBoolean("pauseCapture",b8.capturePauseRequested());scene.putBoolean("compositionProbeAllowed",b8.compositionProbeAllowed());scene.putString("source",b8.sceneSource());scene.putString("sourceKey",b8.sceneSourceKey());scene.putInt("task",b8.sceneTask());scene.putBoolean("home",b8.sceneHome());scene.putBoolean("workspace",b8.sceneWorkspace());scene.putIntArray("workspaceTasks",b8.sceneTasks());b.putBundle("b8Presentation",scene);}
+   if(b8!=null){
+    long session=b8.sceneSession();
+    Bundle scene=new Bundle();
+    scene.putLong("session",session);
+    scene.putBoolean("pauseCapture",b8.capturePauseRequested());
+    // At rest, the client only consumes session and pauseCapture.
+    if(session!=0||collecting){
+     float rest=b8.closingRestFor(session);
+     if(Float.isFinite(rest)){
+      scene.putBoolean("earlyClosingSource",true);
+      scene.putFloat("departureRestAngle",rest);
+     }
+     scene.putInt("heldRotation",rotationOwned?departure.rotation:-1);
+     scene.putLong("pauseReturnAt",b8.pauseReturnAt());
+     scene.putLong("pauseFadeAt",b8.pauseFadeAt());
+     scene.putLong("inputReceivedAt",b8.sceneInputAt());
+     scene.putBoolean("direct",b8.directScene());
+     scene.putBoolean("liveIncoming",b8.liveIncoming());
+     scene.putBoolean("liveOutgoing",b8.liveOutgoing());
+     scene.putBoolean("primaryRequested",b8.primaryRequested());
+     scene.putBoolean("nativeReadinessOnly",b8.nativeReadinessOnly());
+     scene.putString("directStage",b8.directStage());
+     scene.putBoolean("sceneMapped",b8.sceneMapped());
+     scene.putInt("revision",b8.sceneRevision());
+     scene.putInt("captureDisplay",b8.captureDisplay());
+     scene.putString("capturePhysical",b8.capturePhysical());
+     scene.putLong("primaryCheck",b8.primaryCheck());
+     scene.putString("primaryCheckPhysical",b8.primaryCheckPhysical());
+     scene.putBoolean("live",b8.livePresentation());
+     scene.putBoolean("compositionProbeAllowed",b8.compositionProbeAllowed());
+     scene.putString("source",b8.sceneSource());
+     scene.putString("sourceKey",b8.sceneSourceKey());
+     scene.putInt("task",b8.sceneTask());
+     scene.putBoolean("home",b8.sceneHome());
+     scene.putBoolean("workspace",b8.sceneWorkspace());
+     scene.putIntArray("workspaceTasks",b8.sceneTasks());
+    }
+    b.putBundle("b8Presentation",scene);
+   }
    if(liveV3||dual)b.putBundle("incomingHold",liveV3?peerHandoff.frames():concurrent.incomingHoldInfo());
    b.putBoolean("effectAllowed",effectAllowed);b.putBoolean("coverPreview",previewAllowed);b.putString("state",state);b.putBoolean("continuityNative",handoff.probeNative());b.putBoolean("nativeInner",concurrent.secondaryHasNativeContent()||handoff.probeNative());b.putBoolean("dualActive",liveV3?peerHandoff.active():dual&&concurrent.active());b.putString("handoff",liveV3?peerHandoff.status():b8Route&&b8!=null?b8.status():dual?concurrent.status:handoff.status);b.putInt("uid",android.os.Process.myUid());b.putInt("count",count);b.putInt("unique",unique.size());b.putFloat("rawAngle",angle);b.putFloat("angle",effectiveAngle);b.putFloat("min",min);b.putFloat("max",max);b.putLong("last",last);
    if(probeEnded||(collecting||probing)&&diagnostics.due(heartbeat)){

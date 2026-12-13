@@ -53,6 +53,11 @@ public class LayerHost extends Binder {
     final HashMap<Integer, Panel> panels;
     int retainedChanges;
     volatile boolean running;
+    private volatile long screenOffAt = -1;
+    boolean sleeping() {
+        long off = screenOffAt;
+        return off >= 0 && SystemClock.elapsedRealtime() - off >= 3000;
+    }
     volatile String state;
     final Runnable tick;
     Consumer<String> transitionSink;
@@ -217,8 +222,12 @@ public class LayerHost extends Binder {
             public void run() {
                 if (LayerHost.this.running) {
                     try {
+                        if (screenOffAt >= 0 && LayerHost.this.context.getSystemService(android.os.PowerManager.class).isInteractive())
+                            screenOffAt = -1;
                         LayerHost.this.refresh();
-                        LayerHost.this.main.postDelayed(this, 500L);
+                        // Display callbacks remain live. The periodic fallback can
+                        // relax once the wake bridge has finished preparing.
+                        LayerHost.this.main.postDelayed(this, sleeping() ? 5000L : 500L);
                     } catch (Throwable e) {
                         LayerHost.this.recordFailure(e);
                         LayerHost.this.stop("Stopped after error: " + LayerHost.reason(e));
@@ -308,6 +317,10 @@ public class LayerHost extends Binder {
     /* JADX INFO: Access modifiers changed from: package-private */
     /* renamed from: start, reason: merged with bridge method [inline-methods] */
     public void start(ParcelFileDescriptor fd) {
+        start(fd, null, null);
+    }
+
+    void start(ParcelFileDescriptor fd, Bitmap decoded, PanelPhotos initial) {
         stop("Previous layer cleaned up");
         this.journal.begin();
         this.failureTrace = "";
@@ -329,11 +342,14 @@ public class LayerHost extends Binder {
                     throw new IllegalStateException("Samsung wallpaper-depth type differs: " + this.type);
                 }
                 this.journal.phase("Decode selected photo");
-                this.bitmap = BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor());
+                this.album = initial;
+                this.bitmap = decoded != null ? decoded : BitmapFactory.decodeFileDescriptor(fd.getFileDescriptor());
                 if (this.bitmap == null) {
                     throw new IOException("Cannot decode photo");
                 }
                 this.until = 0L;
+                screenOffAt = context.getSystemService(android.os.PowerManager.class).isInteractive()
+                        ? -1 : SystemClock.elapsedRealtime();
                 this.running = true;
                 this.state = "Custom wallpaper running — no time limit";
                 this.journal.phase("Start retained wallpaper windows");
@@ -415,6 +431,9 @@ public class LayerHost extends Binder {
         if (this.running) {
             WallpaperProbeSurfaces.settledPanels(null, null);
             long now = SystemClock.elapsedRealtime();
+            screenOffAt = android.content.Intent.ACTION_SCREEN_OFF.equals(action) ? now : -1;
+            main.removeCallbacks(tick);
+            main.postDelayed(tick, 500L);
             appPhoto.motion(0, 0, now);
             appForeground(false, now);
             KeyguardManager keyguard = (KeyguardManager) this.context.getSystemService(KeyguardManager.class);

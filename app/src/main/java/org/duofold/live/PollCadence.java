@@ -4,6 +4,18 @@ final class PollCadence {
  private long endpointSince=-1;
 
  private int endpointBand;
+ private float parkedAngle=Float.NaN;
+ private long stillSince;
+ // Only a confirmed, motionless partial settle may use the slower heartbeat.
+ // Preserve endpoint departure latency and the active animation cadence.
+ int livePeriod(int target,boolean fastEndpoints,boolean parked,boolean active,float angle,long now){
+  if(!parked||active||!Float.isFinite(angle)){
+   parkedAngle=Float.NaN;
+  }else if(Float.compare(parkedAngle,angle)!=0){
+   parkedAngle=angle;stillSince=now;
+  }else if(now-stillSince>=250)return 32;
+  return fastEndpoints?Math.min(target,16):target;
+ }
  int next(boolean duo,boolean legacyNativeTest,float angle,float open,boolean sessionActive,long now){
   int band=Float.isFinite(angle)?angle<=2?1:angle>=open?2:0:0;
   // A live session, unknown input, or movement immediately restores the fast

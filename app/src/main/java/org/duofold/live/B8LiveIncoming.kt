@@ -191,6 +191,7 @@ internal class B8LiveIncoming(
     !B8SnapshotPolicy.matches(physical,width,height,rotation,image.physicalId,image.width,image.height,image.rotation)){
     failures++;note=message;policy.failedNanos(deliveredNs);discard(image,prior);return@liveDisplay
    }
+   policy.accepted()
    comparison.accepted(image.sameAsPreviousCapture,measureContent)
    if(measureContent){
     val byPanel=samples?:mutableMapOf<String,ContentSamples>().also{samples=it}

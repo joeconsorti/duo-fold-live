@@ -339,6 +339,7 @@ public final class LiveAngles {
    rotationHold=b.getString("rotationHold",rotationHold);effectAllowed=b.getBoolean("effectAllowed",true);handoffFade=b.getString("handoffFade",handoffFade);dualActive=b.getBoolean("dualActive");coverPreview=b.getBoolean("coverPreview");expansionStatus=b.getString("expansion",expansionStatus);bridgeTrace=b.getString("bridgeTrace",bridgeTrace);
    mirrorStatus=b.getString("mirror",mirrorStatus);nativeInner=b.getBoolean("nativeInner");continuityNative=b.getBoolean("continuityNative");
    boolean v2=FoldingModeSettings.standaloneLiveV2(settings);
+   boolean coordinatedV2=FoldingModeSettings.coordinatedLive(settings);
    long previousSession=liveCaptureSession;
    hostReturnUntil=v2&&b.getBoolean("liveV2EarlyHandoff")&&b.getBoolean("clientInteractive")&&
        !b.getBoolean("clientKeyguardLocked")&&b.getBoolean("clientAnimation")?b.getLong("liveV2ReturnUntil"):0;
@@ -375,8 +376,8 @@ public final class LiveAngles {
     if(liveCaptureSession!=0)host.onLiveV2PanelMapping(b.getBundle("panelIdentity"));
     if(previousEndpointPreview!=endpointPreviewLeg||previousOrigin!=LiveV2Outgoing.INSTANCE.getOriginSlot()||previousTicket!=LiveV2Outgoing.INSTANCE.getCaptureAt()||
        lastSecondaryImage!=LiveV2Outgoing.INSTANCE.getCapturedAt()||previousOutgoing!=LiveV2Outgoing.INSTANCE.getSession()||LiveV2Outgoing.INSTANCE.getWindowUntil()<previousDeadline)host.refreshSecondary();
-    else if(!v2||previousSession!=liveCaptureSession||liveCaptureSession!=0&&
-       (Float.compare(b.getFloat("angle"),visualAngle)!=0||visualPause!=hingePauseAt))
+    else if(!coordinatedV2&&(!v2||previousSession!=liveCaptureSession||liveCaptureSession!=0&&
+       (Float.compare(b.getFloat("angle"),visualAngle)!=0||visualPause!=hingePauseAt)))
      host.requestSecondaryRefresh();
    }
    boolean retainedPreview=endpointPreviewLeg!=0&&nativeHostReturn()!=0;
@@ -421,7 +422,7 @@ public final class LiveAngles {
     visualFresh=visualFresh&&fresh();count=received;angle=b.getFloat("angle");last=stamp;
     // Keep the timestamp current on every reply. Only visual or policy changes
     // need to wake the listener tree. Hold expiry is evaluated in the reader.
-    if(!v2||!visualFresh||Float.compare(visualAngle,angle)!=0||visualBase!=baseNow||
+    if((!v2&&!coordinatedV2)||DiagnosticWindow.active()||!visualFresh||Float.compare(visualAngle,angle)!=0||visualBase!=baseNow||
        visualAllowed!=effectAllowed||visualPause!=hingePauseAt||visualSession!=liveCaptureSession){
      for(Listener l:angleObservers)l.angle(angle,stamp*1000000L);
      visualAngle=angle;visualBase=baseNow;visualAllowed=effectAllowed;visualPause=hingePauseAt;visualSession=liveCaptureSession;
@@ -439,8 +440,12 @@ public final class LiveAngles {
    pollInFlight=false;
    boolean duo=FoldingModeSettings.coordinated(settings);
    Bundle scene=b.getBundle("b8Presentation");
-   targetPollMs=pollCadence.next(duo||v2,settings.getBoolean("screenshot_native_test",false),fresh()?angle:Float.NaN,settings.getFloat("open_threshold",172f),liveCaptureSession!=0||scene!=null&&scene.getLong("session")!=0,SystemClock.elapsedRealtime());
-   if(on && effectAllowed && b8Thermal<2 && FoldingModeSettings.coordinatedLive(settings))targetPollMs=Math.min(targetPollMs,16);
+   boolean activeScene=liveCaptureSession!=0||scene!=null&&scene.getLong("session")!=0;
+   float sample=fresh()?angle:Float.NaN;
+   long now=SystemClock.elapsedRealtime();
+   int period=pollCadence.next(duo||v2,settings.getBoolean("screenshot_native_test",false),sample,settings.getFloat("open_threshold",172f),activeScene,now);
+   targetPollMs=pollCadence.livePeriod(period,on&&effectAllowed&&b8Thermal<2&&coordinatedV2,
+       on&&coordinatedV2&&settledLeaseUntil>now&&b.getLong("settledPanelAt")>0,activeScene,sample,now);
    long delay=PollCadence.delay(on,roundTripMs,urgentPoll);
    if(on&&targetPollMs>4&&!urgentPoll)delay=Math.max(delay,Math.max(1,targetPollMs-roundTripMs));
    urgentPoll=false;
