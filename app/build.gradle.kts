@@ -4,7 +4,7 @@ val cloudTrial = physicalTrial && providers.gradleProperty("cloudTestSlot").isPr
 android {
  namespace = "org.duofold.live"
  compileSdk = 36
- defaultConfig { manifestPlaceholders["appLabel"]="Duo Fold Live"; applicationId = "org.duofold.live"; minSdk = 34; targetSdk = 36; versionCode = 1436; versionName = "3.6.2-alpha.3-reconstructed" }
+ defaultConfig { manifestPlaceholders["appLabel"]="Duo Fold Live"; applicationId = "org.duofold.live"; minSdk = 34; targetSdk = 36; versionCode = 1437; versionName = "3.6.2-alpha.4-reconstructed" }
  flavorDimensions += "distribution"
  productFlavors {
   create("github") { dimension="distribution"; buildConfigField("boolean","IS_PLAY","false") }

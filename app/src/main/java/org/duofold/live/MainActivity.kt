@@ -193,6 +193,7 @@ class MainActivity:ComponentActivity(){
  }
 
  @Composable private fun Home(enabled: Boolean, foldingMode: String) {
+  DuoServiceWarning()
   var status by remember { mutableStateOf(LiveAngles.status) }
   var supportBanner by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(enabled) {

@@ -148,6 +148,7 @@ class SetupActivity : ComponentActivity() {
                             else help = true
                         }
                     ) {
+                        if (route == SetupRoute.Ready || route == SetupRoute.Accessibility) DuoServiceWarning()
                         if (route == SetupRoute.Wallpaper && !DeviceCompatibility.isRecognized(Build.MODEL) &&
                             DeviceCompatibility.isEligible(Build.MODEL, Build.VERSION.SDK_INT)) {
                             Text("Choose your model. Compatibility with ${Build.MODEL} is unverified.",

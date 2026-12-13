@@ -34,6 +34,36 @@ class TabRuntimeTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(completedSetup).around(compose)
 
     @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun warningAppearsOnlyWhileBothDuoServicesAreEnabled() {
+        val context = compose.activity
+        val resolver = context.contentResolver
+        val key = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val previous = android.provider.Settings.Secure.getString(resolver, key)
+        val pkg = "org.duofold.live"
+        val peer = if (context.packageName == pkg) "$pkg.cloud2.physical.test" else pkg
+        val self = "${context.packageName}/$pkg.StandaloneService"
+        val other = "$peer/$pkg.StandaloneService"
+        fun change(value: String?) {
+            compose.runOnIdle {
+                android.provider.Settings.Secure.putString(resolver, key, value)
+                resolver.notifyChange(android.provider.Settings.Secure.getUriFor(key),null)
+            }
+            compose.waitForIdle()
+        }
+        val title = "Two Duo services are enabled"
+        try {
+            change(self)
+            compose.onNodeWithText(title).assertDoesNotExist()
+            change("$other:$self")
+            compose.onNodeWithText(title).assertIsDisplayed()
+            compose.onNodeWithText("Open accessibility settings").assertHasClickAction()
+            change(other)
+            compose.onNodeWithText(title).assertDoesNotExist()
+            compose.onNodeWithText("Enable animation").assertIsDisplayed()
+        } finally { change(previous) }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
     fun cover() = exerciseTabs()
 
     @Test @Config(qualifiers = "w760dp-h720dp-land-mdpi")
